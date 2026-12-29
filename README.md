@@ -1,6 +1,6 @@
 # SimpleDB in Blood
 
-A port of [SimpleDB](https://github.com/ryogrid/SimpleDB_Orig_Java) 3.4, the teaching RDBMS by Edward Sciore from *Database Design and Implementation*, from Java to [Blood](https://blood-lang.org/).
+A port of [SimpleDB](http://www.cs.bc.edu/~sciore/simpledb/) 3.4, the teaching RDBMS by Edward Sciore from *Database Design and Implementation*, from Java to [Blood](https://blood-lang.org/).
 
 It is the whole engine: files, log, buffer pool, transactions with locking and recovery, records, catalog, SQL parser, planners, hash and B-tree indexes, sorting, grouping and joins, the embedded and the network client interface, a server, and the client programs. Packages and classes are where they are in Java, so `simpledb/buffer/BufferMgr.java` is `simpledb/buffer/buffer_mgr.blood`.
 
