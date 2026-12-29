@@ -161,19 +161,6 @@ The workflow [CI](.github/workflows/ci.yml) runs all of this and the comparison 
 
 The `*Test` classes of the original are small programs. They are all here and run like any other, for example `blood run simpledb.tx.tx_test.main` for `TxTest`. Their files are called `*_test_main.blood`, because Blood reserves the ending `_test.blood` for unit tests.
 
-### Comparison with the original
-
-To compare the port with the original (needs a JDK; tested with version 21):
-
-```sh
-git clone https://github.com/ryogrid/SimpleDB_Orig_Java.git ../SimpleDB_Orig_Java
-javac -d /tmp/simpledb-classes $(find ../SimpleDB_Orig_Java/simpledb/src ../SimpleDB_Orig_Java/simpleclient/src -name '*.java' ! -name module-info.java)
-tools/build.sh
-tools/compare_java.sh /tmp/simpledb-classes
-```
-
-This runs 42 programs and SQL scripts in both versions, and compares the output and every database file byte by byte.
-
 ## Layout
 
 | Path | Contents |
