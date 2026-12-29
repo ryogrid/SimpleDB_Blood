@@ -1,0 +1,137 @@
+namespace simpledb.buffer
+
+/// Manages the pinning and unpinning of buffers to blocks.
+///
+/// A `BufferMgr` is a handle, like `FileMgr`. Java's `pin` returns a reference to a `Buffer`; here
+/// it returns the buffer's index in the pool, and the page is reached through functions of the
+/// manager that take the index. A buffer keeps its block as long as it is pinned.
+pub linear struct BufferMgr {
+    priv fm: simpledb.file.FileMgr
+    priv lm: simpledb.log.LogMgr
+    priv pool: std.sync.Shared<std.sync.Mutex<BufferPool>>
+}
+
+priv linear struct BufferPool {
+    buffers: Vec<Buffer>
+    num_available: i32
+    unpinned: simpledb.Condition
+}
+
+/// Creates a manager with `numbuffs` buffers.
+pub fn BufferMgr.new(fm: simpledb.file.FileMgr, lm: simpledb.log.LogMgr, numbuffs: i32) -> BufferMgr {
+    let buffers: Vec<Buffer> = []
+    for _ in 0..numbuffs { buffers.push(Buffer.new(fm.block_size())) }
+    let pool = BufferPool { buffers, num_available: numbuffs, unpinned: simpledb.Condition.new() }
+    BufferMgr { fm: fm.share(), lm: lm.share(), pool: std.sync.Shared.new_mutex(move pool) }
+}
+
+/// Another handle on the same pool.
+pub fn BufferMgr.share(bm: BufferMgr) -> BufferMgr {
+    BufferMgr { fm: bm.fm.share(), lm: bm.lm.share(), pool: bm.pool.share() }
+}
+
+pub fn BufferMgr.close(move bm: BufferMgr) needs { std.sys.Fs } {
+    let BufferMgr { fm, lm, pool } = move bm
+    std.sync.Shared.release_mutex_with(move pool) { move p =>
+        let BufferPool { buffers: _, num_available: _, unpinned } = move p
+        unpinned.close()
+    }
+    lm.close()
+    fm.close()
+}
+
+/// The number of unpinned buffers.
+pub fn BufferMgr.available(bm: BufferMgr) -> i32 {
+    bm.pool.with_mutex { mut p => p.num_available }
+}
+
+/// Writes the dirty buffers modified by this transaction to disk.
+pub fn BufferMgr.flush_all(bm: BufferMgr, txnum: i32) needs { std.sys.Fs } fails { simpledb.DbError } {
+    bm.pool.with_mutex { mut p =>
+        for i in 0..p.buffers.len() {
+            if p.buffers[i].modifying_tx() == txnum { p.buffers[i].flush(bm.fm, bm.lm)? }
+        }
+    }
+}
+
+/// Unpins a buffer. If nobody pins it any more, wakes the waiting tasks.
+pub fn BufferMgr.unpin(bm: BufferMgr, buff: u64) {
+    bm.pool.with_mutex { mut p =>
+        p.buffers[buff].unpin()
+        if !p.buffers[buff].is_pinned() {
+            p.num_available += 1
+            p.unpinned.notify_all()
+        }
+    }
+}
+
+/// Pins a buffer to the block and returns its index. If all buffers are pinned, waits up to 10
+/// seconds for one, and then fails with `BufferAbort`.
+pub fn BufferMgr.pin(bm: BufferMgr, blk: simpledb.file.BlockId) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    let deadline = simpledb.wait_deadline()
+    loop {
+        let r: Result<u64, simpledb.Ticket> = bm.pool.with_mutex { mut p =>
+            if try_to_pin(bm.fm, bm.lm, mut p, blk)? is .Some(i) { .Ok(i) } else { .Err(p.unpinned.ticket()) }
+        }
+        match move r {
+            .Ok(i) => return i
+            .Err(t) => if !t.wait(deadline) { fail .BufferAbort }
+        }
+    }
+}
+
+/// The block that a buffer holds.
+pub fn BufferMgr.block(bm: BufferMgr, buff: u64) -> Option<simpledb.file.BlockId> {
+    bm.pool.with_mutex { mut p => p.buffers[buff].block() }
+}
+
+pub fn BufferMgr.get_int(bm: BufferMgr, buff: u64, offset: i32) -> i32 fails { simpledb.DbError } {
+    bm.pool.with_mutex { mut p => p.buffers[buff].contents.get_int(offset)? }
+}
+
+pub fn BufferMgr.get_string(bm: BufferMgr, buff: u64, offset: i32) -> str fails { simpledb.DbError } {
+    bm.pool.with_mutex { mut p => p.buffers[buff].contents.get_string(offset)? }
+}
+
+/// Changes the page. The buffer still has to be marked with [[BufferMgr.set_modified]].
+pub fn BufferMgr.set_int(bm: BufferMgr, buff: u64, offset: i32, val: i32) fails { simpledb.DbError } {
+    bm.pool.with_mutex { mut p => p.buffers[buff].contents.set_int(offset, val)? }
+}
+
+/// Changes the page. The buffer still has to be marked with [[BufferMgr.set_modified]].
+pub fn BufferMgr.set_string(bm: BufferMgr, buff: u64, offset: i32, val: str) fails { simpledb.DbError } {
+    bm.pool.with_mutex { mut p => p.buffers[buff].contents.set_string(offset, val)? }
+}
+
+pub fn BufferMgr.set_modified(bm: BufferMgr, buff: u64, txnum: i32, lsn: i32) {
+    bm.pool.with_mutex { mut p => p.buffers[buff].set_modified(txnum, lsn) }
+}
+
+/// Uses the buffer that already holds the block, or else the first unpinned one.
+priv fn try_to_pin(fm: simpledb.file.FileMgr, lm: simpledb.log.LogMgr, mut p: BufferPool, blk: simpledb.file.BlockId) -> Option<u64> needs { std.sys.Fs } fails { simpledb.DbError } {
+    let i = match find_existing_buffer(p, blk) {
+        .Some(i) => i
+        .None => {
+            let .Some(i) = choose_unpinned_buffer(p) else { return .None }
+            p.buffers[i].assign_to_block(fm, lm, blk)?
+            i
+        }
+    }
+    if !p.buffers[i].is_pinned() { p.num_available -= 1 }
+    p.buffers[i].pin()
+    .Some(i)
+}
+
+priv fn find_existing_buffer(p: BufferPool, blk: simpledb.file.BlockId) -> Option<u64> {
+    for i in 0..p.buffers.len() {
+        if p.buffers[i].holds(blk) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn choose_unpinned_buffer(p: BufferPool) -> Option<u64> {
+    for i in 0..p.buffers.len() {
+        if !p.buffers[i].is_pinned() { return .Some(i) }
+    }
+    .None
+}

@@ -1,0 +1,32 @@
+/// Prints the catalog of the database `tabletest`, which must have one.
+namespace simpledb.metadata.catalog_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("tabletest", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    // Like the original, this program does not end its transaction.
+    defer simpledb.tx.Transaction.abandon(move tx)
+    let tm = simpledb.metadata.TableMgr.new(false, mut tx)?
+
+    let tcat_layout = tm.get_layout("tblcat", mut tx)?
+    simpledb.println("Here are all the tables and their lengths.")
+    let ts = simpledb.record.TableScan.new(mut tx, "tblcat", tcat_layout)?
+    while ts.next(mut tx)? {
+        let tname = ts.get_string(mut tx, "tblname")?
+        let slotsize = ts.get_int(mut tx, "slotsize")?
+        simpledb.println("$tname $slotsize")
+    }
+    ts.close(mut tx)?
+
+    simpledb.println("\nHere are the fields for each table and their offsets")
+    let fcat_layout = tm.get_layout("fldcat", mut tx)?
+    let fs = simpledb.record.TableScan.new(mut tx, "fldcat", fcat_layout)?
+    while fs.next(mut tx)? {
+        let tname = fs.get_string(mut tx, "tblname")?
+        let fname = fs.get_string(mut tx, "fldname")?
+        let offset = fs.get_int(mut tx, "offset")?
+        simpledb.println("$tname $fname $offset")
+    }
+    fs.close(mut tx)?
+}

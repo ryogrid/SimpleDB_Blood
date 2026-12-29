@@ -1,0 +1,61 @@
+namespace simpledb.materialize
+
+/// The output of a *groupby*, one record for each group. The input must be sorted by the grouping
+/// fields.
+pub struct GroupByScan {
+    priv s: simpledb.query.Scan
+    priv groupfields: Vec<str>
+    priv aggfns: Vec<AggregationFn>
+    priv groupval: Option<GroupValue>
+    priv moregroups: bool
+}
+
+pub fn GroupByScan.new(move s: simpledb.query.Scan, groupfields: [str], move aggfns: Vec<AggregationFn>, mut tx: simpledb.tx.Transaction) -> GroupByScan needs { simpledb.System } fails { simpledb.DbError } {
+    let gs = GroupByScan { s, groupfields: groupfields.to_vec(), aggfns, groupval: .None, moregroups: false }
+    gs.before_first(mut tx)?
+    gs
+}
+
+/// Goes before the first group. The input is then at the first record of that group.
+pub fn GroupByScan.before_first(mut gs: GroupByScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    gs.s.before_first(mut tx)?
+    gs.moregroups = gs.s.next(mut tx)?
+}
+
+/// Moves to the next group: reads the input until a record of another group, or the end.
+pub fn GroupByScan.next(mut gs: GroupByScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    if !gs.moregroups { return false }
+    for i in 0..gs.aggfns.len() { gs.aggfns[i].process_first(gs.s, mut tx)? }
+    let groupval = GroupValue.new(gs.s, gs.groupfields, mut tx)?
+    gs.groupval = .Some(groupval.clone())
+    gs.moregroups = gs.s.next(mut tx)?
+    while gs.moregroups {
+        let gv = GroupValue.new(gs.s, gs.groupfields, mut tx)?
+        if !groupval.equals(gv) { break }
+        for i in 0..gs.aggfns.len() { gs.aggfns[i].process_next(gs.s, mut tx)? }
+        gs.moregroups = gs.s.next(mut tx)?
+    }
+    true
+}
+
+pub fn GroupByScan.close(mut gs: GroupByScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } { gs.s.close(mut tx)? }
+
+/// The value of a grouping field, or of an aggregation function.
+pub fn GroupByScan.get_val(gs: GroupByScan, _tx: simpledb.tx.Transaction, fldname: str) -> simpledb.query.Constant fails { simpledb.DbError } {
+    if gs.groupfields.contains(fldname) {
+        if gs.groupval is .Some(gv) && gv.get_val(fldname) is .Some(c) { return c }
+        fail simpledb.DbError.null_pointer("the scan has no current group")
+    }
+    for f in gs.aggfns {
+        if f.field_name() == fldname { return f.value()? }
+    }
+    fail simpledb.DbError.runtime("field $fldname not found.")
+}
+
+pub fn GroupByScan.get_int(gs: GroupByScan, tx: simpledb.tx.Transaction, fldname: str) -> i32 fails { simpledb.DbError } { gs.get_val(tx, fldname)?.as_int()? }
+
+pub fn GroupByScan.get_string(gs: GroupByScan, tx: simpledb.tx.Transaction, fldname: str) -> str fails { simpledb.DbError } { gs.get_val(tx, fldname)?.as_string()? }
+
+pub fn GroupByScan.has_field(gs: GroupByScan, fldname: str) -> bool {
+    gs.groupfields.contains(fldname) || gs.aggfns.any { f => f.field_name() == fldname }
+}

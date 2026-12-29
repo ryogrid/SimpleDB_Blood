@@ -1,0 +1,24 @@
+/// Creates, fills and queries a table with SQL statements.
+namespace simpledb.plan.planner_test1
+
+pub fn main() needs { simpledb.System, std.sys.Random } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("plannertest1")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let planner = db.planner()
+
+    let _ = planner.execute_update("create table T1(A int, B varchar(9))", db.md_mgr()?, mut tx)?
+    let n: i32 = 200
+    simpledb.println("Inserting $n random records.")
+    for _ in 0..n {
+        let a = simpledb.java.random_int(50)?
+        let _ = planner.execute_update("insert into T1(A,B) values($a, 'rec$a')", db.md_mgr()?, mut tx)?
+    }
+
+    let p = planner.create_query_plan("select B from T1 where A=10", db.md_mgr()?, mut tx)?
+    let s = p.open(mut tx)?
+    while s.next(mut tx)? { simpledb.println(s.get_string(mut tx, "b")?) }
+    s.close(mut tx)?
+    tx.commit()?
+}

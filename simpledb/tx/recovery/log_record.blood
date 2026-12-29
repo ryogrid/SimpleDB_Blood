@@ -1,0 +1,81 @@
+namespace simpledb.tx.recovery
+
+/// The six kinds of log record. Java has an interface with an implementing class for each.
+pub enum LogRecord {
+    Checkpoint(CheckpointRecord)
+    Start(StartRecord)
+    Commit(CommitRecord)
+    Rollback(RollbackRecord)
+    SetInt(SetIntRecord)
+    SetString(SetStringRecord)
+}
+
+pub const CHECKPOINT: i32 = 0
+pub const START: i32 = 1
+pub const COMMIT: i32 = 2
+pub const ROLLBACK: i32 = 3
+pub const SETINT: i32 = 4
+pub const SETSTRING: i32 = 5
+
+/// The record's type.
+pub fn LogRecord.op(rec: LogRecord) -> i32 {
+    match rec {
+        .Checkpoint(r) => r.op()
+        .Start(r) => r.op()
+        .Commit(r) => r.op()
+        .Rollback(r) => r.op()
+        .SetInt(r) => r.op()
+        .SetString(r) => r.op()
+    }
+}
+
+/// The transaction the record belongs to, or -1 for a checkpoint.
+pub fn LogRecord.tx_number(rec: LogRecord) -> i32 {
+    match rec {
+        .Checkpoint(r) => r.tx_number()
+        .Start(r) => r.tx_number()
+        .Commit(r) => r.tx_number()
+        .Rollback(r) => r.tx_number()
+        .SetInt(r) => r.tx_number()
+        .SetString(r) => r.tx_number()
+    }
+}
+
+/// Undoes the change the record describes. Only the two set records do anything.
+pub fn LogRecord.undo(rec: LogRecord, mut tx: simpledb.tx.Transaction) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    match rec {
+        .Checkpoint(r) => r.undo(mut tx)
+        .Start(r) => r.undo(mut tx)
+        .Commit(r) => r.undo(mut tx)
+        .Rollback(r) => r.undo(mut tx)
+        .SetInt(r) => r.undo(mut tx)?
+        .SetString(r) => r.undo(mut tx)?
+    }
+}
+
+pub fn LogRecord.to_text(rec: LogRecord) -> str {
+    match rec {
+        .Checkpoint(r) => r.to_text()
+        .Start(r) => r.to_text()
+        .Commit(r) => r.to_text()
+        .Rollback(r) => r.to_text()
+        .SetInt(r) => r.to_text()
+        .SetString(r) => r.to_text()
+    }
+}
+
+/// Interprets the bytes of a log record. Java returns null for an unknown type and fails when the
+/// record is used; here it fails at once.
+pub fn LogRecord.create_log_record(move bytes: Vec<u8>) -> LogRecord fails { simpledb.DbError } {
+    let p = simpledb.file.Page.from_bytes(move bytes)
+    let op = p.get_int(0)?
+    match op {
+        CHECKPOINT => .Checkpoint(CheckpointRecord.new())
+        START => .Start(StartRecord.from_page(p)?)
+        COMMIT => .Commit(CommitRecord.from_page(p)?)
+        ROLLBACK => .Rollback(RollbackRecord.from_page(p)?)
+        SETINT => .SetInt(SetIntRecord.from_page(p)?)
+        SETSTRING => .SetString(SetStringRecord.from_page(p)?)
+        _ => fail simpledb.DbError.null_pointer("unknown log record type $op")
+    }
+}

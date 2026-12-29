@@ -1,0 +1,59 @@
+namespace simpledb.multibuffer
+
+/// A scan of consecutive blocks of a table file, which it keeps pinned all at once.
+pub struct ChunkScan {
+    priv buffs: Vec<simpledb.record.RecordPage>
+    priv layout: simpledb.record.Layout
+    /// The index in `buffs` of the current block.
+    priv current: u64
+    priv currentslot: i32
+}
+
+/// Pins the blocks `startbnum` to `endbnum` of the file.
+pub fn ChunkScan.new(mut tx: simpledb.tx.Transaction, filename: str, layout: simpledb.record.Layout, startbnum: i32, endbnum: i32) -> ChunkScan needs { simpledb.System } fails { simpledb.DbError } {
+    let buffs: Vec<simpledb.record.RecordPage> = []
+    for i in startbnum..endbnum + 1 {
+        buffs.push(simpledb.record.RecordPage.new(mut tx, simpledb.file.BlockId.new(filename, i), layout)?)
+    }
+    ChunkScan { buffs, layout: layout.clone(), current: 0, currentslot: -1 }
+}
+
+pub fn ChunkScan.close(cs: ChunkScan, mut tx: simpledb.tx.Transaction) fails { simpledb.DbError } {
+    for rp in cs.buffs { tx.unpin(rp.block())? }
+}
+
+pub fn ChunkScan.before_first(mut cs: ChunkScan) { move_to_block(mut cs, 0) }
+
+/// Moves to the next record of the current block, or of the next block in the chunk.
+pub fn ChunkScan.next(mut cs: ChunkScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    cs.currentslot = cs.buffs[cs.current].next_after(mut tx, cs.currentslot)?
+    while cs.currentslot < 0 {
+        if cs.current + 1 == cs.buffs.len() { return false }
+        move_to_block(mut cs, cs.current + 1)
+        cs.currentslot = cs.buffs[cs.current].next_after(mut tx, cs.currentslot)?
+    }
+    true
+}
+
+pub fn ChunkScan.get_int(cs: ChunkScan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    cs.buffs[cs.current].get_int(mut tx, cs.currentslot, fldname)?
+}
+
+pub fn ChunkScan.get_string(cs: ChunkScan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    cs.buffs[cs.current].get_string(mut tx, cs.currentslot, fldname)?
+}
+
+pub fn ChunkScan.get_val(cs: ChunkScan, mut tx: simpledb.tx.Transaction, fldname: str) -> simpledb.query.Constant needs { simpledb.System } fails { simpledb.DbError } {
+    if cs.layout.schema().field_type(fldname)? == simpledb.record.INTEGER {
+        .Int(cs.get_int(mut tx, fldname)?)
+    } else {
+        .Str(cs.get_string(mut tx, fldname)?)
+    }
+}
+
+pub fn ChunkScan.has_field(cs: ChunkScan, fldname: str) -> bool { cs.layout.schema().has_field(fldname) }
+
+priv fn move_to_block(mut cs: ChunkScan, index: u64) {
+    cs.current = index
+    cs.currentslot = -1
+}

@@ -1,0 +1,92 @@
+namespace simpledb.materialize
+
+/// The output of a *sort*: merges one or two sorted runs.
+pub struct SortScan {
+    /// The scans of the runs, `s1` and `s2` in Java.
+    priv scans: Vec<simpledb.query.Scan>
+    /// Whether each scan has a current record.
+    priv hasmore: Vec<bool>
+    /// The index of the scan that holds the current record, if any.
+    priv currentscan: Option<u64>
+    priv comp: RecordComparator
+    priv savedposition: Option<Position>
+}
+
+/// What `restore_position` needs. Java saves only the RIDs. It then loses track of which run was
+/// current, and of a run that had ended.
+priv struct Position {
+    rids: Vec<simpledb.record.RID>
+    hasmore: Vec<bool>
+    currentscan: Option<u64>
+}
+
+/// `runs` holds one or two sorted runs. If it is empty, which happens when there is nothing to
+/// sort, this fails as in Java.
+pub fn SortScan.new(runs: [TempTable], comp: RecordComparator, mut tx: simpledb.tx.Transaction) -> SortScan needs { simpledb.System } fails { simpledb.DbError } {
+    if runs.is_empty() {
+        fail .Runtime("java.lang.IndexOutOfBoundsException: Index 0 out of bounds for length 0")
+    }
+    let scans: Vec<simpledb.query.Scan> = []
+    let hasmore: Vec<bool> = []
+    for run in runs {
+        let s = run.open(mut tx)?
+        hasmore.push(s.next(mut tx)?)
+        scans.push(move s)
+    }
+    SortScan { scans, hasmore, currentscan: .None, comp: comp.clone(), savedposition: .None }
+}
+
+/// Goes before the first record in sorted order: moves each run to its first record.
+pub fn SortScan.before_first(mut s: SortScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    s.currentscan = .None
+    for i in 0..s.scans.len() {
+        s.scans[i].before_first(mut tx)?
+        s.hasmore[i] = s.scans[i].next(mut tx)?
+    }
+}
+
+/// Moves the current run on, then takes the run with the lower record. On a tie, that is the second
+/// one.
+pub fn SortScan.next(mut s: SortScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    if s.currentscan is .Some(i) { s.hasmore[i] = s.scans[i].next(mut tx)? }
+    let more1 = s.hasmore[0]
+    let more2 = s.hasmore.len() > 1 && s.hasmore[1]
+    if !more1 && !more2 { return false }
+    let first = more1 && (!more2 || s.comp.compare(s.scans[0], s.scans[1], mut tx)? == .Less)
+    s.currentscan = .Some(if first { 0 } else { 1 })
+    true
+}
+
+pub fn SortScan.get_int(s: SortScan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } { s.scans[current(s)?].get_int(mut tx, fldname)? }
+
+pub fn SortScan.get_string(s: SortScan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } { s.scans[current(s)?].get_string(mut tx, fldname)? }
+
+pub fn SortScan.get_val(s: SortScan, mut tx: simpledb.tx.Transaction, fldname: str) -> simpledb.query.Constant needs { simpledb.System } fails { simpledb.DbError } {
+    s.scans[current(s)?].get_val(mut tx, fldname)?
+}
+
+/// Both runs have the same fields, so there need not be a current one.
+pub fn SortScan.has_field(s: SortScan, fldname: str) -> bool { s.scans[0].has_field(fldname) }
+
+pub fn SortScan.close(mut s: SortScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    for i in 0..s.scans.len() { s.scans[i].close(mut tx)? }
+}
+
+/// Remembers the current position for `restore_position`.
+pub fn SortScan.save_position(mut s: SortScan) fails { simpledb.DbError } {
+    let rids: Vec<simpledb.record.RID> = []
+    for scan in s.scans { rids.push(scan.get_rid()?) }
+    s.savedposition = .Some(Position { rids, hasmore: s.hasmore.clone(), currentscan: s.currentscan })
+}
+
+/// Moves back to the saved position.
+pub fn SortScan.restore_position(mut s: SortScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    let saved = s.savedposition.clone() ?? fail simpledb.DbError.null_pointer("no saved position")
+    for i in 0..s.scans.len() { s.scans[i].move_to_rid(mut tx, saved.rids[i])? }
+    s.hasmore = saved.hasmore.clone()
+    s.currentscan = saved.currentscan
+}
+
+priv fn current(s: SortScan) -> u64 fails { simpledb.DbError } {
+    s.currentscan ?? fail simpledb.DbError.null_pointer("the scan has no current record")
+}

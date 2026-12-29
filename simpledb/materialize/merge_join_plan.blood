@@ -1,0 +1,47 @@
+namespace simpledb.materialize
+
+/// The plan of a *mergejoin*: sorts both inputs and merges them.
+pub struct MergeJoinPlan {
+    priv p1: SortPlan
+    priv p2: SortPlan
+    priv fldname1: str
+    priv fldname2: str
+    priv sch: simpledb.record.Schema
+}
+
+/// Joins on `fldname1` of `p1` = `fldname2` of `p2`.
+pub fn MergeJoinPlan.new(p1: simpledb.plan.Plan, p2: simpledb.plan.Plan, fldname1: str, fldname2: str) -> MergeJoinPlan fails { simpledb.DbError } {
+    let sch = simpledb.record.Schema.new()
+    sch.add_all(p1.schema())?
+    sch.add_all(p2.schema())?
+    MergeJoinPlan {
+        p1: SortPlan.new(p1.clone(), [fldname1.clone()])
+        p2: SortPlan.new(p2.clone(), [fldname2.clone()])
+        fldname1: fldname1.clone()
+        fldname2: fldname2.clone()
+        sch
+    }
+}
+
+pub fn MergeJoinPlan.open(mjp: MergeJoinPlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    let s1 = mjp.p1.open(mut tx)?
+    let s2 = mjp.p2.open_sort_scan(mut tx)?
+    .MergeJoin(Box.new(MergeJoinScan.new(move s1, move s2, mjp.fldname1, mjp.fldname2, mut tx)?))
+}
+
+/// B(p1) + B(p2), without the one-time cost of sorting.
+pub fn MergeJoinPlan.blocks_accessed(mjp: MergeJoinPlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } {
+    std.i32.wrapping_add(mjp.p1.blocks_accessed(tx)?, mjp.p2.blocks_accessed(tx)?)
+}
+
+/// R(p1) * R(p2) / max(V(p1,fldname1), V(p2,fldname2))
+pub fn MergeJoinPlan.records_output(mjp: MergeJoinPlan) -> i32 fails { simpledb.DbError } {
+    let maxvals = std.num.max(mjp.p1.distinct_values(mjp.fldname1)?, mjp.p2.distinct_values(mjp.fldname2)?)
+    simpledb.java.div(std.i32.wrapping_mul(mjp.p1.records_output()?, mjp.p2.records_output()?), maxvals)?
+}
+
+pub fn MergeJoinPlan.distinct_values(mjp: MergeJoinPlan, fldname: str) -> i32 fails { simpledb.DbError } {
+    if mjp.p1.schema().has_field(fldname) { mjp.p1.distinct_values(fldname)? } else { mjp.p2.distinct_values(fldname)? }
+}
+
+pub fn MergeJoinPlan.schema(mjp: MergeJoinPlan) -> simpledb.record.Schema { mjp.sch.clone() }

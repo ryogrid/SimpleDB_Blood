@@ -1,0 +1,42 @@
+/// Commit, rollback and logging on one block.
+namespace simpledb.tx.tx_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("txtest", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let blk = simpledb.file.BlockId.new("testfile", 1)
+
+    let tx1 = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx1)
+    tx1.pin(blk)?
+    // The block initially contains unknown bytes, so don't log those values here.
+    tx1.set_int(blk, 80, 1, false)?
+    tx1.set_string(blk, 40, "one", false)?
+    tx1.commit()?
+
+    let tx2 = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx2)
+    tx2.pin(blk)?
+    let ival = tx2.get_int(blk, 80)?
+    let sval = tx2.get_string(blk, 40)?
+    simpledb.println("initial value at location 80 = $ival")
+    simpledb.println("initial value at location 40 = $sval")
+    tx2.set_int(blk, 80, ival + 1, true)?
+    tx2.set_string(blk, 40, "$sval!", true)?
+    tx2.commit()?
+
+    let tx3 = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx3)
+    tx3.pin(blk)?
+    simpledb.println("new value at location 80 = ${tx3.get_int(blk, 80)?}")
+    simpledb.println("new value at location 40 = ${tx3.get_string(blk, 40)?}")
+    tx3.set_int(blk, 80, 9999, true)?
+    simpledb.println("pre-rollback value at location 80 = ${tx3.get_int(blk, 80)?}")
+    tx3.rollback()?
+
+    let tx4 = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx4)
+    tx4.pin(blk)?
+    simpledb.println("post-rollback at location 80 = ${tx4.get_int(blk, 80)?}")
+    tx4.commit()?
+}

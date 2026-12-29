@@ -1,0 +1,40 @@
+namespace simpledb.jdbc
+
+/// The metadata of a result set, in the place of `java.sql.ResultSetMetaData` and
+/// `ResultSetMetaDataAdapter`. Columns are numbered from 1.
+pub enum ResultSetMetaData {
+    Embedded(simpledb.jdbc.embedded.EmbeddedMetaData)
+    Network(simpledb.jdbc.network.NetworkMetaData)
+}
+
+/// The number of columns.
+pub fn ResultSetMetaData.get_column_count(md: ResultSetMetaData) -> i32 {
+    match md {
+        .Embedded(m) => m.get_column_count()
+        .Network(m) => m.get_column_count()
+    }
+}
+
+/// The name of a column.
+pub fn ResultSetMetaData.get_column_name(md: ResultSetMetaData, column: i32) -> str fails { simpledb.DbError } {
+    match md {
+        .Embedded(m) => m.get_column_name(column)?
+        .Network(m) => m.get_column_name(column)?
+    }
+}
+
+/// The type of a column, as a `java.sql.Types` code.
+pub fn ResultSetMetaData.get_column_type(md: ResultSetMetaData, column: i32) -> i32 fails { simpledb.DbError } {
+    match md {
+        .Embedded(m) => m.get_column_type(column)?
+        .Network(m) => m.get_column_type(column)?
+    }
+}
+
+/// The number of characters needed to display a column.
+pub fn ResultSetMetaData.get_column_display_size(md: ResultSetMetaData, column: i32) -> i32 fails { simpledb.DbError } {
+    match md {
+        .Embedded(m) => m.get_column_display_size(column)?
+        .Network(m) => m.get_column_display_size(column)?
+    }
+}

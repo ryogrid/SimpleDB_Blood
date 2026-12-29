@@ -1,0 +1,28 @@
+namespace simpledb.jdbc.network
+
+/// The server side of a result set.
+pub struct RemoteResultSetImpl {
+    priv rs: simpledb.jdbc.embedded.EmbeddedResultSet
+}
+
+pub fn RemoteResultSetImpl.new(move rs: simpledb.jdbc.embedded.EmbeddedResultSet) -> RemoteResultSetImpl { RemoteResultSetImpl { rs } }
+
+/// Executes one of the operations on result sets, except for closing it. Reads the arguments from
+/// `request`, and writes the result to `reply`.
+pub fn RemoteResultSetImpl.execute(mut r: RemoteResultSetImpl, mut conn: simpledb.jdbc.embedded.EmbeddedConnection, op: i32, mut request: Message, mut reply: Message) needs { simpledb.System } fails { simpledb.DbError } {
+    match op {
+        OP_NEXT => reply.put_int(if r.rs.next(mut conn)? { 1 } else { 0 })
+        OP_GET_INT => reply.put_int(r.rs.get_int(mut conn, request.get_string()?)?)
+        OP_GET_STRING => reply.put_string(r.rs.get_string(mut conn, request.get_string()?)?)
+        OP_GET_META_DATA => RemoteMetaDataImpl.new(r.rs.get_meta_data()).put(mut reply)?
+        _ => fail connection_error("unknown operation $op")
+    }
+}
+
+/// Whether the transaction of the result set is still the current one.
+pub fn RemoteResultSetImpl.is_open(r: RemoteResultSetImpl, conn: simpledb.jdbc.embedded.EmbeddedConnection) -> bool { r.rs.is_open(conn) }
+
+pub fn RemoteResultSetImpl.close(move r: RemoteResultSetImpl, mut conn: simpledb.jdbc.embedded.EmbeddedConnection) needs { simpledb.System } fails { simpledb.DbError } {
+    let RemoteResultSetImpl { rs } = move r
+    rs.close(mut conn)?
+}

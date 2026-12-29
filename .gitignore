@@ -1,0 +1,9 @@
+.blood/
+/build/
+*.o
+# databases created by the programs in the repository root
+/studentdb/
+/*test/
+/*test1/
+/*test2/
+/testfile

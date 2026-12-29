@@ -1,0 +1,50 @@
+/// Finds the grades of student 6 in the database `studentdb`, which must have an index on
+/// `enroll(studentid)`.
+namespace simpledb.index.query.index_select_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("studentdb")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let mdm = db.md_mgr()?
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+
+    // Find the index on StudentId.
+    let sid_idx = mdm.get_index_info("enroll", mut tx)?.lookup_str("studentid") ?? fail simpledb.DbError.null_pointer("enroll has no index on studentid")
+
+    // Get the plan for the Enroll table
+    let enrollplan: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "enroll", mdm)?))
+
+    // Create the selection constant
+    let c: simpledb.query.Constant = .Int(6)
+
+    // Two different ways to use the index in simpledb:
+    use_index_manually(sid_idx, enrollplan, c, mut tx)?
+    use_index_scan(sid_idx, enrollplan, c, mut tx)?
+    tx.commit()?
+}
+
+priv fn use_index_manually(ii: simpledb.metadata.IndexInfo, p: simpledb.plan.Plan, c: simpledb.query.Constant, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    // Open a scan on the table.
+    let s = p.open(mut tx)?.into_table_scan()? //must be a table scan
+    let idx = ii.open(mut tx)?
+
+    // Retrieve all index records having the specified dataval.
+    idx.before_first(mut tx, c)?
+    while idx.next(mut tx)? {
+        // Use the datarid to go to the corresponding Enroll record.
+        let datarid = idx.get_data_rid(mut tx)?
+        s.move_to_rid(mut tx, datarid)? // table scans can move to a specified RID.
+        simpledb.println(s.get_string(mut tx, "grade")?)
+    }
+    idx.close(mut tx)?
+    s.close(mut tx)?
+}
+
+priv fn use_index_scan(ii: simpledb.metadata.IndexInfo, p: simpledb.plan.Plan, c: simpledb.query.Constant, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    // Open an index select scan on the enroll table.
+    let idxplan = simpledb.index.planner.IndexSelectPlan.new(p.clone(), ii, c)
+    let s = idxplan.open(mut tx)?
+    while s.next(mut tx)? { simpledb.println(s.get_string(mut tx, "grade")?) }
+    s.close(mut tx)?
+}

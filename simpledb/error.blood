@@ -1,0 +1,43 @@
+namespace simpledb
+
+/// What can go wrong in SimpleDB. The Java version throws unchecked exceptions, and its JDBC layer
+/// catches them all; here every function that can raise one says so with `fails { simpledb.DbError }`.
+@derive(Eq, Show)
+pub enum DbError {
+    /// `simpledb.buffer.BufferAbortException`: no buffer became free in time.
+    BufferAbort
+    /// `simpledb.tx.concurrency.LockAbortException`: a lock was not granted in time.
+    LockAbort
+    /// `simpledb.parse.BadSyntaxException`
+    BadSyntax
+    /// Any other `RuntimeException`. The message starts with the Java class name.
+    Runtime { message: str }
+    /// `java.sql.SQLException`, raised by the JDBC layer.
+    Sql { message: str }
+}
+
+/// The text Java's `Throwable.toString` gives for the same condition.
+pub fn DbError.to_text(e: DbError) -> str {
+    match e {
+        .BufferAbort => "simpledb.buffer.BufferAbortException"
+        .LockAbort => "simpledb.tx.concurrency.LockAbortException"
+        .BadSyntax => "simpledb.parse.BadSyntaxException"
+        .Runtime(message) => message.clone()
+        .Sql(message) => "java.sql.SQLException: $message"
+    }
+}
+
+/// `new RuntimeException(message)`
+pub fn DbError.runtime(message: str) -> DbError {
+    .Runtime("java.lang.RuntimeException: $message")
+}
+
+/// Where Java dereferences null. `what` names the missing thing.
+pub fn DbError.null_pointer(what: str) -> DbError {
+    .Runtime("java.lang.NullPointerException: $what")
+}
+
+/// Where Java's downcast to `UpdateScan`, `TableScan` or `SortScan` fails.
+pub fn DbError.class_cast(message: str) -> DbError {
+    .Runtime("java.lang.ClassCastException: $message")
+}

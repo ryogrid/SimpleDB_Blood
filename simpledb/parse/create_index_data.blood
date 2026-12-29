@@ -1,0 +1,20 @@
+namespace simpledb.parse
+
+/// Data for the SQL *create index* statement.
+pub struct CreateIndexData {
+    priv idxname: str
+    priv tblname: str
+    priv fldname: str
+}
+
+pub fn CreateIndexData.new(move idxname: str, move tblname: str, move fldname: str) -> CreateIndexData {
+    CreateIndexData { idxname, tblname, fldname }
+}
+
+pub fn CreateIndexData.index_name(d: CreateIndexData) -> str { d.idxname.clone() }
+
+/// The indexed table.
+pub fn CreateIndexData.table_name(d: CreateIndexData) -> str { d.tblname.clone() }
+
+/// The indexed field.
+pub fn CreateIndexData.field_name(d: CreateIndexData) -> str { d.fldname.clone() }

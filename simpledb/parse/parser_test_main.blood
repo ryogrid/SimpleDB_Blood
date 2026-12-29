@@ -1,0 +1,22 @@
+/// Says for each line of input whether it is an SQL statement.
+namespace simpledb.parse.parser_test
+
+pub fn main() needs { std.sys.Stdio } {
+    let sc = std.io.StdinLineReader.new(std.io.Options {})
+    simpledb.print("Enter an SQL statement: ")
+    while next_line(mut sc) is .Some(s) {
+        simpledb.println(if accepts(s) { "yes" } else { "no" })
+        simpledb.print("Enter an SQL statement: ")
+    }
+}
+
+priv fn accepts(s: str) -> bool {
+    let p = simpledb.parse.Parser.new(s)
+    if s.starts_with("select") { (try p.query()) is .Ok(_) } else { (try p.update_cmd()) is .Ok(_) }
+}
+
+/// The next line of the input, or `None` at its end or if it cannot be read.
+priv fn next_line(mut sc: std.io.StdinLineReader) -> Option<str> needs { std.sys.Stdio } {
+    let line: Option<Option<str>> = try sc.next_line()
+    line ?? .None
+}

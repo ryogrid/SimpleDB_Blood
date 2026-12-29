@@ -1,0 +1,69 @@
+namespace simpledb.multibuffer
+
+/// The output of a multi-buffer product: the product of the left scan with one chunk of the right
+/// table after the other.
+pub struct MultibufferProductScan {
+    /// The product with the current chunk. Its right scan is the `ChunkScan`.
+    priv prodscan: simpledb.query.ProductScan
+    priv filename: str
+    priv layout: simpledb.record.Layout
+    priv chunksize: i32
+    priv nextblknum: i32
+    priv filesize: i32
+}
+
+/// `tblname` is the name of the right table. The chunk size depends on the number of buffers that are
+/// available now.
+pub fn MultibufferProductScan.new(mut tx: simpledb.tx.Transaction, move lhsscan: simpledb.query.Scan, tblname: str, layout: simpledb.record.Layout) -> MultibufferProductScan needs { simpledb.System } fails { simpledb.DbError } {
+    let filename = "$tblname.tbl"
+    let filesize = tx.size(filename)?
+    let chunksize = BufferNeeds.best_factor(tx.available_buffs(), filesize)
+    let end = chunk_end(0, chunksize, filesize)
+    let rhsscan: simpledb.query.Scan = .Chunk(Box.new(ChunkScan.new(mut tx, filename, layout, 0, end)?))
+    let prodscan = simpledb.query.ProductScan.new(move lhsscan, move rhsscan, mut tx)?
+    MultibufferProductScan { prodscan, filename, layout: layout.clone(), chunksize, nextblknum: end + 1, filesize }
+}
+
+/// Goes before the first record: the first chunk, and before the first record of the product.
+pub fn MultibufferProductScan.before_first(mut ms: MultibufferProductScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ms.nextblknum = 0
+    let _ = use_next_chunk(mut ms, mut tx)?
+}
+
+/// Moves to the next record of the product, or to the first one with the next chunk.
+pub fn MultibufferProductScan.next(mut ms: MultibufferProductScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    while !ms.prodscan.next(mut tx)? {
+        if !use_next_chunk(mut ms, mut tx)? { return false }
+    }
+    true
+}
+
+pub fn MultibufferProductScan.close(mut ms: MultibufferProductScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } { ms.prodscan.close(mut tx)? }
+
+pub fn MultibufferProductScan.get_int(ms: MultibufferProductScan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } { ms.prodscan.get_int(mut tx, fldname)? }
+
+pub fn MultibufferProductScan.get_string(ms: MultibufferProductScan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    ms.prodscan.get_string(mut tx, fldname)?
+}
+
+pub fn MultibufferProductScan.get_val(ms: MultibufferProductScan, mut tx: simpledb.tx.Transaction, fldname: str) -> simpledb.query.Constant needs { simpledb.System } fails { simpledb.DbError } {
+    ms.prodscan.get_val(mut tx, fldname)?
+}
+
+pub fn MultibufferProductScan.has_field(ms: MultibufferProductScan, fldname: str) -> bool { ms.prodscan.has_field(fldname) }
+
+priv fn use_next_chunk(mut ms: MultibufferProductScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    if ms.nextblknum >= ms.filesize { return false }
+    ms.prodscan.close_right(mut tx)?
+    let end = chunk_end(ms.nextblknum, ms.chunksize, ms.filesize)
+    let rhsscan: simpledb.query.Scan = .Chunk(Box.new(ChunkScan.new(mut tx, ms.filename, ms.layout, ms.nextblknum, end)?))
+    ms.prodscan.replace_right(move rhsscan)
+    ms.prodscan.before_first(mut tx)?
+    ms.nextblknum = end + 1
+    true
+}
+
+/// The last block of the chunk that starts at block `start`.
+priv fn chunk_end(start: i32, chunksize: i32, filesize: i32) -> i32 {
+    std.num.min(start + chunksize - 1, filesize - 1)
+}

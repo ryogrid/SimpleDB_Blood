@@ -1,0 +1,18 @@
+namespace simpledb.metadata
+
+/// Statistical information about a table: how many blocks and records it has.
+@derive(Copy)
+pub struct StatInfo {
+    priv num_blocks: i32
+    priv num_recs: i32
+}
+
+pub fn StatInfo.new(num_blocks: i32, num_recs: i32) -> StatInfo { StatInfo { num_blocks, num_recs } }
+
+pub fn StatInfo.blocks_accessed(si: StatInfo) -> i32 { si.num_blocks }
+
+pub fn StatInfo.records_output(si: StatInfo) -> i32 { si.num_recs }
+
+/// The estimated number of distinct values of a field. As in Java, this is a complete guess that
+/// does not depend on the field.
+pub fn StatInfo.distinct_values(si: StatInfo, _fldname: str) -> i32 { 1 + si.num_recs / 3 }

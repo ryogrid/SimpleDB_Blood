@@ -1,0 +1,44 @@
+namespace simpledb.metadata
+
+/// Creates views and reads their definitions back.
+pub struct ViewMgr {
+    priv tbl_mgr: TableMgr
+}
+
+/// The largest number of characters in a view definition.
+priv const MAX_VIEWDEF: i32 = 100
+
+/// If the database is new, creates the catalog table `viewcat`.
+pub fn ViewMgr.new(is_new: bool, tbl_mgr: TableMgr, mut tx: simpledb.tx.Transaction) -> ViewMgr needs { simpledb.System } fails { simpledb.DbError } {
+    if is_new {
+        let sch = simpledb.record.Schema.new()
+        sch.add_string_field("viewname", MAX_NAME)
+        sch.add_string_field("viewdef", MAX_VIEWDEF)
+        tbl_mgr.create_table("viewcat", sch, mut tx)?
+    }
+    ViewMgr { tbl_mgr: tbl_mgr.clone() }
+}
+
+pub fn ViewMgr.create_view(vm: ViewMgr, vname: str, vdef: str, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    let layout = vm.tbl_mgr.get_layout("viewcat", mut tx)?
+    let ts = simpledb.record.TableScan.new(mut tx, "viewcat", layout)?
+    ts.insert(mut tx)?
+    ts.set_string(mut tx, "viewname", vname)?
+    ts.set_string(mut tx, "viewdef", vdef)?
+    ts.close(mut tx)?
+}
+
+/// The definition of the view, or `None` if there is no such view.
+pub fn ViewMgr.get_view_def(vm: ViewMgr, vname: str, mut tx: simpledb.tx.Transaction) -> Option<str> needs { simpledb.System } fails { simpledb.DbError } {
+    let result: Option<str> = .None
+    let layout = vm.tbl_mgr.get_layout("viewcat", mut tx)?
+    let ts = simpledb.record.TableScan.new(mut tx, "viewcat", layout)?
+    while ts.next(mut tx)? {
+        if ts.get_string(mut tx, "viewname")? == vname {
+            result = .Some(ts.get_string(mut tx, "viewdef")?)
+            break
+        }
+    }
+    ts.close(mut tx)?
+    result
+}

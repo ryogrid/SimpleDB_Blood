@@ -1,0 +1,34 @@
+/// Prints the tokens of a line of input.
+namespace simpledb.parse.tokenizer_test
+
+pub fn main() needs { std.sys.Stdio } {
+    simpledb.println("Enter tokens:")
+    let sc = std.io.StdinLineReader.new(std.io.Options {})
+    let s = next_line(mut sc) ?? ""
+    let tok = simpledb.parse.StreamTokenizer.new(s, false)
+    while tok.next_token() != simpledb.parse.TT_EOF { print_current_token(tok) }
+}
+
+priv fn print_current_token(tok: simpledb.parse.StreamTokenizer) needs { std.sys.Stdio } {
+    if tok.ttype == simpledb.parse.TT_NUMBER {
+        simpledb.println("IntConstant ${tok.nval.to_i32()}")
+    } else if tok.ttype == simpledb.parse.TT_WORD {
+        if simpledb.parse.is_keyword(tok.sval) {
+            simpledb.println("Keyword ${tok.sval}")
+        } else {
+            simpledb.println("Id ${tok.sval}")
+        }
+    } else if tok.ttype == '\'' {
+        simpledb.println("StringConstant ${tok.sval}")
+    } else {
+        let c = ""
+        c.push_char(std.text.Char(tok.ttype.to_u32()))
+        simpledb.println("Delimiter $c")
+    }
+}
+
+/// The next line of the input, or `None` at its end or if it cannot be read.
+priv fn next_line(mut sc: std.io.StdinLineReader) -> Option<str> needs { std.sys.Stdio } {
+    let line: Option<Option<str>> = try sc.next_line()
+    line ?? .None
+}

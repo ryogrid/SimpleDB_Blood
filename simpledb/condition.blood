@@ -1,0 +1,58 @@
+namespace simpledb
+
+/// `Object.wait` and `notifyAll` for state that a `Mutex` guards. Keep the `Condition` inside the
+/// guarded state.
+///
+/// To wait, take a [[Ticket]] under the mutex, leave the mutex, and call [[Ticket.wait]]. A
+/// `notify_all` between the two is not lost, because the ticket's flag stays set.
+pub linear struct Condition {
+    priv flag: std.sync.Shared<std.sync.WaitFlag>
+    priv waiters: u64
+}
+
+pub linear struct Ticket {
+    priv flag: std.sync.Shared<std.sync.WaitFlag>
+}
+
+/// How long a buffer or lock request waits: 10 seconds.
+pub const MAX_TIME: std.time.Duration = std.time.seconds(10)
+
+pub fn Condition.new() -> Condition {
+    Condition { flag: std.sync.Shared.new(std.sync.WaitFlag.new()), waiters: 0 }
+}
+
+pub fn Condition.close(move c: Condition) {
+    let Condition { flag, waiters: _ } = move c
+    std.sync.Shared.release(move flag)
+}
+
+/// Call it while holding the mutex.
+pub fn Condition.ticket(mut c: Condition) -> Ticket {
+    c.waiters += 1
+    Ticket { flag: c.flag.share() }
+}
+
+/// Wakes everyone who holds a ticket. Call it while holding the mutex.
+pub fn Condition.notify_all(mut c: Condition) {
+    if c.waiters == 0 { return }
+    c.waiters = 0
+    let old = std.mem.replace(mut c.flag, std.sync.Shared.new(std.sync.WaitFlag.new()))
+    old.with { f => f.notify_all() }
+    std.sync.Shared.release(move old)
+}
+
+/// Waits until the next `notify_all` or until `Clock.now()` reaches `deadline`. Returns `false`
+/// at once when the deadline has already passed.
+pub fn Ticket.wait(move t: Ticket, deadline: u64) -> bool needs { std.sys.Clock } {
+    let Ticket { flag } = move t
+    let now = std.sys.Clock.now()
+    let in_time = now < deadline
+    if in_time { let _ = flag.with { f => f.wait_timeout(deadline - now) } }
+    std.sync.Shared.release(move flag)
+    in_time
+}
+
+/// The deadline for a wait that starts now.
+pub fn wait_deadline() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() + MAX_TIME.ns.to_u64()
+}

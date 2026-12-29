@@ -1,0 +1,62 @@
+namespace simpledb.query
+
+/// The relational algebra operator *product*.
+pub struct ProductScan {
+    priv s1: Scan
+    priv s2: Scan
+}
+
+/// Positions the scan before its first record.
+pub fn ProductScan.new(move s1: Scan, move s2: Scan, mut tx: simpledb.tx.Transaction) -> ProductScan needs { simpledb.System } fails { simpledb.DbError } {
+    let ps = ProductScan { s1, s2 }
+    ps.before_first(mut tx)?
+    ps
+}
+
+/// Goes to the first record of the left scan and before the first of the right one.
+///
+/// As in Java, it does not notice when the left scan is empty.
+pub fn ProductScan.before_first(mut ps: ProductScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ps.s1.before_first(mut tx)?
+    let _ = ps.s1.next(mut tx)?
+    ps.s2.before_first(mut tx)?
+}
+
+/// Moves to the next right record, or else to the next left record and the first right one.
+pub fn ProductScan.next(mut ps: ProductScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    if ps.s2.next(mut tx)? { return true }
+    ps.s2.before_first(mut tx)?
+    ps.s2.next(mut tx)? && ps.s1.next(mut tx)?
+}
+
+pub fn ProductScan.get_int(ps: ProductScan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    if ps.s1.has_field(fldname) { ps.s1.get_int(mut tx, fldname)? } else { ps.s2.get_int(mut tx, fldname)? }
+}
+
+pub fn ProductScan.get_string(ps: ProductScan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    if ps.s1.has_field(fldname) { ps.s1.get_string(mut tx, fldname)? } else { ps.s2.get_string(mut tx, fldname)? }
+}
+
+pub fn ProductScan.get_val(ps: ProductScan, mut tx: simpledb.tx.Transaction, fldname: str) -> Constant needs { simpledb.System } fails { simpledb.DbError } {
+    if ps.s1.has_field(fldname) { ps.s1.get_val(mut tx, fldname)? } else { ps.s2.get_val(mut tx, fldname)? }
+}
+
+pub fn ProductScan.has_field(ps: ProductScan, fldname: str) -> bool {
+    ps.s1.has_field(fldname) || ps.s2.has_field(fldname)
+}
+
+pub fn ProductScan.close(mut ps: ProductScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ps.s1.close(mut tx)?
+    ps.s2.close(mut tx)?
+}
+
+/// Puts another scan in the place of the right one, which must be closed. For
+/// `MultibufferProductScan`, where Java creates a new `ProductScan` instead.
+pub fn ProductScan.replace_right(mut ps: ProductScan, move s2: Scan) {
+    ps.s2 = move s2
+}
+
+/// Closes only the right scan.
+pub fn ProductScan.close_right(mut ps: ProductScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ps.s2.close(mut tx)?
+}

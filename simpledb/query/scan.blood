@@ -1,0 +1,298 @@
+namespace simpledb.query
+
+/// The output of a relational algebra query, one record at a time. Java has an interface; here the
+/// enum lists its implementations, and its functions only pass the call on.
+///
+/// Unlike in Java, a scan does not know its transaction. Every call that may touch a page takes it.
+///
+/// A function that changes the scan moves the implementation out of the enum and puts it back when
+/// it is done, because Blood cannot change an enum's payload in place.
+pub enum Scan {
+    Table(Box<simpledb.record.TableScan>)
+    Select(Box<SelectScan>)
+    Project(Box<ProjectScan>)
+    Product(Box<ProductScan>)
+    IndexSelect(Box<simpledb.index.query.IndexSelectScan>)
+    IndexJoin(Box<simpledb.index.query.IndexJoinScan>)
+    Sort(Box<simpledb.materialize.SortScan>)
+    MergeJoin(Box<simpledb.materialize.MergeJoinScan>)
+    GroupBy(Box<simpledb.materialize.GroupByScan>)
+    Chunk(Box<simpledb.multibuffer.ChunkScan>)
+    MultibufferProduct(Box<simpledb.multibuffer.MultibufferProductScan>)
+}
+
+/// Goes before the first record. A following `next` goes to the first record.
+pub fn Scan.before_first(mut s: Scan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    match move s {
+        .Table(x) => {
+            defer { s = .Table(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx)?
+        }
+        .Select(x) => {
+            defer { s = .Select(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx)?
+        }
+        .Project(x) => {
+            defer { s = .Project(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx)?
+        }
+        .Product(x) => {
+            defer { s = .Product(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx)?
+        }
+        .IndexSelect(x) => {
+            defer { s = .IndexSelect(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx)?
+        }
+        .IndexJoin(x) => {
+            defer { s = .IndexJoin(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx)?
+        }
+        .Sort(x) => {
+            defer { s = .Sort(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx)?
+        }
+        .MergeJoin(x) => {
+            defer { s = .MergeJoin(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx)?
+        }
+        .GroupBy(x) => {
+            defer { s = .GroupBy(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx)?
+        }
+        .Chunk(x) => {
+            defer { s = .Chunk(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first()
+        }
+        .MultibufferProduct(x) => {
+            defer { s = .MultibufferProduct(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx)?
+        }
+    }
+}
+
+/// Moves to the next record. Returns `false` if there is none.
+pub fn Scan.next(mut s: Scan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    match move s {
+        .Table(x) => {
+            defer { s = .Table(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .Select(x) => {
+            defer { s = .Select(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .Project(x) => {
+            defer { s = .Project(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .Product(x) => {
+            defer { s = .Product(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .IndexSelect(x) => {
+            defer { s = .IndexSelect(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .IndexJoin(x) => {
+            defer { s = .IndexJoin(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .Sort(x) => {
+            defer { s = .Sort(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .MergeJoin(x) => {
+            defer { s = .MergeJoin(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .GroupBy(x) => {
+            defer { s = .GroupBy(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .Chunk(x) => {
+            defer { s = .Chunk(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .MultibufferProduct(x) => {
+            defer { s = .MultibufferProduct(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+    }
+}
+
+/// The value of an integer field in the current record.
+pub fn Scan.get_int(s: Scan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    match s {
+        .Table(x) => x.view().get_int(mut tx, fldname)?
+        .Select(x) => x.view().get_int(mut tx, fldname)?
+        .Project(x) => x.view().get_int(mut tx, fldname)?
+        .Product(x) => x.view().get_int(mut tx, fldname)?
+        .IndexSelect(x) => x.view().get_int(mut tx, fldname)?
+        .IndexJoin(x) => x.view().get_int(mut tx, fldname)?
+        .Sort(x) => x.view().get_int(mut tx, fldname)?
+        .MergeJoin(x) => x.view().get_int(mut tx, fldname)?
+        .GroupBy(x) => x.view().get_int(tx, fldname)?
+        .Chunk(x) => x.view().get_int(mut tx, fldname)?
+        .MultibufferProduct(x) => x.view().get_int(mut tx, fldname)?
+    }
+}
+
+/// The value of a string field in the current record.
+pub fn Scan.get_string(s: Scan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    match s {
+        .Table(x) => x.view().get_string(mut tx, fldname)?
+        .Select(x) => x.view().get_string(mut tx, fldname)?
+        .Project(x) => x.view().get_string(mut tx, fldname)?
+        .Product(x) => x.view().get_string(mut tx, fldname)?
+        .IndexSelect(x) => x.view().get_string(mut tx, fldname)?
+        .IndexJoin(x) => x.view().get_string(mut tx, fldname)?
+        .Sort(x) => x.view().get_string(mut tx, fldname)?
+        .MergeJoin(x) => x.view().get_string(mut tx, fldname)?
+        .GroupBy(x) => x.view().get_string(tx, fldname)?
+        .Chunk(x) => x.view().get_string(mut tx, fldname)?
+        .MultibufferProduct(x) => x.view().get_string(mut tx, fldname)?
+    }
+}
+
+/// The value of a field in the current record.
+pub fn Scan.get_val(s: Scan, mut tx: simpledb.tx.Transaction, fldname: str) -> Constant needs { simpledb.System } fails { simpledb.DbError } {
+    match s {
+        .Table(x) => x.view().get_val(mut tx, fldname)?
+        .Select(x) => x.view().get_val(mut tx, fldname)?
+        .Project(x) => x.view().get_val(mut tx, fldname)?
+        .Product(x) => x.view().get_val(mut tx, fldname)?
+        .IndexSelect(x) => x.view().get_val(mut tx, fldname)?
+        .IndexJoin(x) => x.view().get_val(mut tx, fldname)?
+        .Sort(x) => x.view().get_val(mut tx, fldname)?
+        .MergeJoin(x) => x.view().get_val(mut tx, fldname)?
+        .GroupBy(x) => x.view().get_val(tx, fldname)?
+        .Chunk(x) => x.view().get_val(mut tx, fldname)?
+        .MultibufferProduct(x) => x.view().get_val(mut tx, fldname)?
+    }
+}
+
+/// Whether the scan has the field.
+pub fn Scan.has_field(s: Scan, fldname: str) -> bool {
+    match s {
+        .Table(x) => x.view().has_field(fldname)
+        .Select(x) => x.view().has_field(fldname)
+        .Project(x) => x.view().has_field(fldname)
+        .Product(x) => x.view().has_field(fldname)
+        .IndexSelect(x) => x.view().has_field(fldname)
+        .IndexJoin(x) => x.view().has_field(fldname)
+        .Sort(x) => x.view().has_field(fldname)
+        .MergeJoin(x) => x.view().has_field(fldname)
+        .GroupBy(x) => x.view().has_field(fldname)
+        .Chunk(x) => x.view().has_field(fldname)
+        .MultibufferProduct(x) => x.view().has_field(fldname)
+    }
+}
+
+/// Closes the scan and its subscans, which unpins their blocks.
+pub fn Scan.close(mut s: Scan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    match move s {
+        .Table(x) => {
+            defer { s = .Table(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .Select(x) => {
+            defer { s = .Select(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .Project(x) => {
+            defer { s = .Project(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .Product(x) => {
+            defer { s = .Product(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .IndexSelect(x) => {
+            defer { s = .IndexSelect(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .IndexJoin(x) => {
+            defer { s = .IndexJoin(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .Sort(x) => {
+            defer { s = .Sort(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .MergeJoin(x) => {
+            defer { s = .MergeJoin(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .GroupBy(x) => {
+            defer { s = .GroupBy(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .Chunk(x) => {
+            defer { s = .Chunk(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .MultibufferProduct(x) => {
+            defer { s = .MultibufferProduct(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+    }
+}
+
+/// The class name, for the message of a failed downcast.
+pub fn Scan.class_name(s: Scan) -> str {
+    match s {
+        .Table(_) => "simpledb.record.TableScan"
+        .Select(_) => "simpledb.query.SelectScan"
+        .Project(_) => "simpledb.query.ProjectScan"
+        .Product(_) => "simpledb.query.ProductScan"
+        .IndexSelect(_) => "simpledb.index.query.IndexSelectScan"
+        .IndexJoin(_) => "simpledb.index.query.IndexJoinScan"
+        .Sort(_) => "simpledb.materialize.SortScan"
+        .MergeJoin(_) => "simpledb.materialize.MergeJoinScan"
+        .GroupBy(_) => "simpledb.materialize.GroupByScan"
+        .Chunk(_) => "simpledb.multibuffer.ChunkScan"
+        .MultibufferProduct(_) => "simpledb.multibuffer.MultibufferProductScan"
+    }
+}
+
+/// The table scan inside. Java's downcast to `TableScan`.
+pub fn Scan.into_table_scan(move s: Scan) -> simpledb.record.TableScan fails { simpledb.DbError } {
+    match move s {
+        .Table(x) => x.take()
+        other => fail simpledb.DbError.class_cast("class ${other.class_name()} cannot be cast to class simpledb.record.TableScan")
+    }
+}

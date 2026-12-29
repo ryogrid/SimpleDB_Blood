@@ -1,0 +1,85 @@
+/// Pages, Java's string functions, and the parser.
+namespace tests.layers
+
+test "a page stores integers and strings like Java's ByteBuffer" {
+    let p = simpledb.file.Page.new(40)
+    p.set_int(0, -2)?
+    p.set_int(4, 0x01020304)?
+    p.set_string(8, "héllo")?
+    assert p.get_int(0)? == -2
+    assert p.contents()[3] == 0xFE && p.contents()[4] == 1 && p.contents()[7] == 4
+    assert p.get_int(8)? == 5
+    assert p.get_string(8)? == "h?llo"
+    assert simpledb.file.Page.max_length(9) == 13
+}
+
+test "a page fails for a value beyond its end" {
+    let p = simpledb.file.Page.new(16)
+    assert (try p.set_int(13, 1)) is .Err(.Runtime(_))
+    assert (try p.get_int(-1)) is .Err(.Runtime(_))
+    assert (try p.set_string(8, "too long")) is .Err(.Runtime(_))
+    p.set_int(0, 1000)?
+    assert (try p.get_string(0)) is .Err(.Runtime(_))
+}
+
+test "hash codes, lengths and order of strings are Java's" {
+    assert simpledb.java.hash_code("") == 0
+    assert simpledb.java.hash_code("abc") == 96354
+    assert simpledb.java.hash_code("hello") == 99162322
+    assert simpledb.java.hash_code("日本") == 835047
+    assert simpledb.java.hash_code("😀x") == 54959989
+    assert simpledb.java.length("😀x") == 3
+    assert simpledb.java.compare("ab", "abc") == .Less
+    // In UTF-16 a character outside the basic plane comes before U+FF21.
+    assert simpledb.java.compare("😀", "Ａ") == .Less
+}
+
+test "map entries are in the order of a Java HashMap" {
+    let keys = ["majorid", "sid", "sname", "gradyear", "studentid", "a", "b", "q", "1", "A"]
+    assert std.text.join(simpledb.java.hash_map_order(keys), ", ") == "studentid, a, q, 1, A, b, majorid, gradyear, sname, sid"
+    let many: Vec<str> = []
+    for i in 0..14 { many.push("f${i * 37}") }
+    assert std.text.join(simpledb.java.hash_map_order(many), ", ") == "f148, f444, f74, f333, f222, f111, f296, f185, f481, f370, f0, f37, f407, f259"
+}
+
+test "integer division fails or wraps like Java's" {
+    assert simpledb.java.div(-7, 2)? == -3
+    assert simpledb.java.div(std.i32.MIN, -1)? == std.i32.MIN
+    assert (try simpledb.java.div(1, 0)) is .Err(.Runtime("java.lang.ArithmeticException: / by zero"))
+}
+
+test "constants of different types are unequal, and cannot be compared" {
+    let one: simpledb.query.Constant = .Int(1)
+    let text: simpledb.query.Constant = .Str("1")
+    assert one != text
+    assert (try one.compare_to(text)) is .Err(.Runtime(_))
+}
+
+priv fn accepts(s: str) -> bool {
+    let p = simpledb.parse.Parser.new(s)
+    if std.text.lower(s).starts_with("select") { (try p.query()) is .Ok(_) } else { (try p.update_cmd()) is .Ok(_) }
+}
+
+test "the parser accepts what Java's StreamTokenizer lets through" {
+    assert accepts("select a from t where a = -1.9 -- the rest does not matter")
+    assert accepts("select a-b from t")
+    assert accepts("select a from t where b = 'never closed")
+    assert accepts("SELECT a FROM t")
+    assert accepts("select a /, b from t") == false
+    assert accepts("select a, from t") == false
+    assert accepts("select index from t") == false
+    assert accepts("insert into t(a) values (b)") == false
+    assert accepts("drop table t") == false
+}
+
+test "a query becomes text again, without the quotes" {
+    let p = simpledb.parse.Parser.new("select A, b from T, u where a = 'X y' and b=C")
+    let q = p.query()?
+    assert "$q" == "select a, b from t, u where a=X y and b=c"
+}
+
+test "a long predicate does not overflow the stack" {
+    let q = "select a from t where a=1"
+    for _ in 0..20000 { q.push(" and a=1") }
+    assert accepts(q)
+}

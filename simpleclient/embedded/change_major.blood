@@ -1,0 +1,17 @@
+/// Changes Amy's major, in the embedded database `studentdb`.
+namespace simpleclient.embedded.change_major
+
+pub fn main() needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let d: simpledb.jdbc.Driver = .Embedded
+    let conn = d.connect("jdbc:simpledb:studentdb")?
+    let done = try run(mut conn)
+    conn.close_after(move done)?
+}
+
+priv fn run(mut conn: simpledb.jdbc.Connection) needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let stmt = conn.create_statement()
+
+    let cmd = "update STUDENT set MajorId=30 where SName = 'amy'"
+    let _ = stmt.execute_update(mut conn, cmd)?
+    simpledb.println("Amy is now a drama major.")
+}

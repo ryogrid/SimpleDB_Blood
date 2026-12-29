@@ -1,0 +1,86 @@
+namespace simpledb.jdbc.network
+
+/// The server side of a connection.
+///
+/// In Java the `Remote*Impl` classes repeat the `Embedded*` classes line by line. Here they use them,
+/// and only translate between messages and calls.
+pub linear struct RemoteConnectionImpl {
+    priv conn: simpledb.jdbc.embedded.EmbeddedConnection
+    /// The open result sets by their numbers.
+    priv result_sets: Map<i32, RemoteResultSetImpl>
+    priv last_id: i32
+}
+
+/// Takes over the database handle, and starts the first transaction.
+pub fn RemoteConnectionImpl.new(move db: simpledb.server.SimpleDB) -> RemoteConnectionImpl needs { simpledb.System } fails { simpledb.DbError } {
+    RemoteConnectionImpl {
+        conn: simpledb.jdbc.embedded.EmbeddedConnection.new(move db)?
+        result_sets: Map.new()
+        last_id: 0
+    }
+}
+
+/// Serves the client until it closes the connection.
+///
+/// If the client disappears or sends nonsense, its transaction is rolled back. Under RMI it would
+/// keep its locks.
+pub fn RemoteConnectionImpl.serve(move rc: RemoteConnectionImpl, sock: std.os.Fd) needs { simpledb.System, std.sys.Net } fails { simpledb.DbError } {
+    defer RemoteConnectionImpl.abort(move rc)
+    while Message.receive(sock)? is .Some(request) {
+        let op = request.get_int()?
+        match move (try execute(mut rc, op, mut request)) {
+            .Ok(reply) => reply.send(sock)?
+            .Err(e) => {
+                let m = Message.new(REPLY_FAILED)
+                m.put_string(message_text(e))
+                m.send(sock)?
+            }
+        }
+        if op == OP_CLOSE { return }
+    }
+}
+
+/// Gives up the connection. The current transaction is rolled back if it is still active.
+pub fn RemoteConnectionImpl.abort(move rc: RemoteConnectionImpl) needs { simpledb.System } {
+    let RemoteConnectionImpl { conn, result_sets: _, last_id: _ } = move rc
+    conn.abort()
+}
+
+priv fn execute(mut rc: RemoteConnectionImpl, op: i32, mut request: Message) -> Message needs { simpledb.System } fails { simpledb.DbError } {
+    let reply = Message.new(REPLY_OK)
+    match op {
+        OP_CLOSE => rc.conn.finish()?
+        OP_EXECUTE_QUERY => {
+            let stmt = RemoteStatementImpl.new(rc.conn.create_statement())
+            let rs = stmt.execute_query(mut rc.conn, request.get_string()?)?
+            // Result sets of earlier transactions have become useless.
+            rc.result_sets.retain { _, old => old.is_open(rc.conn) }
+            rc.last_id = std.i32.wrapping_add(rc.last_id, 1)
+            rc.result_sets.insert(rc.last_id, move rs)
+            reply.put_int(rc.last_id)
+        }
+        OP_EXECUTE_UPDATE => {
+            let stmt = RemoteStatementImpl.new(rc.conn.create_statement())
+            reply.put_int(stmt.execute_update(mut rc.conn, request.get_string()?)?)
+        }
+        OP_CLOSE_RESULT_SET => {
+            if rc.result_sets.remove(request.get_int()?) is .Some(rs) { rs.close(mut rc.conn)? }
+        }
+        OP_NEXT | OP_GET_INT | OP_GET_STRING | OP_GET_META_DATA => {
+            let id = request.get_int()?
+            let rs = rc.result_sets.remove(id) ?? fail .Sql("the transaction of the result set has ended")
+            defer { rc.result_sets.insert(id, move rs) }
+            rs.execute(mut rc.conn, op, mut request, mut reply)?
+        }
+        _ => fail connection_error("unknown operation $op")
+    }
+    reply
+}
+
+/// What the client puts into its `SQLException`.
+priv fn message_text(e: simpledb.DbError) -> str {
+    match e {
+        .Sql(message) => message.clone()
+        _ => e.to_text()
+    }
+}

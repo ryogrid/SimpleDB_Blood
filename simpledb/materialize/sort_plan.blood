@@ -1,0 +1,97 @@
+namespace simpledb.materialize
+
+/// The plan of a *sort*, by mergesort on temporary tables.
+pub struct SortPlan {
+    priv p: simpledb.plan.Plan
+    priv sch: simpledb.record.Schema
+    priv comp: RecordComparator
+}
+
+pub fn SortPlan.new(move p: simpledb.plan.Plan, sortfields: [str]) -> SortPlan {
+    let sch = p.schema()
+    SortPlan { p, sch, comp: RecordComparator.new(sortfields) }
+}
+
+pub fn SortPlan.open(sp: SortPlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    .Sort(Box.new(sp.open_sort_scan(mut tx)?))
+}
+
+/// Does most of the work: creates sorted runs and merges them until at most two are left. The scan
+/// merges those.
+pub fn SortPlan.open_sort_scan(sp: SortPlan, mut tx: simpledb.tx.Transaction) -> SortScan needs { simpledb.System } fails { simpledb.DbError } {
+    let src = sp.p.open(mut tx)?
+    let runs = split_into_runs(sp, mut src, mut tx)?
+    src.close(mut tx)?
+    while runs.len() > 2 { runs = do_a_merge_iteration(sp, runs, mut tx)? }
+    SortScan.new(runs, sp.comp, mut tx)?
+}
+
+/// The number of blocks in the sorted table, without the one-time cost of sorting.
+pub fn SortPlan.blocks_accessed(sp: SortPlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } { materialized_blocks(sp.p, tx)? }
+
+pub fn SortPlan.records_output(sp: SortPlan) -> i32 fails { simpledb.DbError } { sp.p.records_output()? }
+
+pub fn SortPlan.distinct_values(sp: SortPlan, fldname: str) -> i32 fails { simpledb.DbError } { sp.p.distinct_values(fldname)? }
+
+pub fn SortPlan.schema(sp: SortPlan) -> simpledb.record.Schema { sp.sch.clone() }
+
+priv fn split_into_runs(sp: SortPlan, mut src: simpledb.query.Scan, mut tx: simpledb.tx.Transaction) -> Vec<TempTable> needs { simpledb.System } fails { simpledb.DbError } {
+    let temps: Vec<TempTable> = []
+    src.before_first(mut tx)?
+    if !src.next(mut tx)? { return temps }
+    let currenttemp = TempTable.new(mut tx, sp.sch)?
+    let currentscan = currenttemp.open(mut tx)?
+    temps.push(move currenttemp)
+    while copy(sp, mut src, mut currentscan, mut tx)? {
+        if sp.comp.compare(src, currentscan, mut tx)? == .Less {
+            // start a new run
+            currentscan.close(mut tx)?
+            let nexttemp = TempTable.new(mut tx, sp.sch)?
+            currentscan = nexttemp.open(mut tx)?
+            temps.push(move nexttemp)
+        }
+    }
+    currentscan.close(mut tx)?
+    temps
+}
+
+priv fn do_a_merge_iteration(sp: SortPlan, runs: [TempTable], mut tx: simpledb.tx.Transaction) -> Vec<TempTable> needs { simpledb.System } fails { simpledb.DbError } {
+    let result: Vec<TempTable> = []
+    let i: u64 = 0
+    while i + 1 < runs.len() {
+        result.push(merge_two_runs(sp, runs[i], runs[i + 1], mut tx)?)
+        i += 2
+    }
+    if i < runs.len() { result.push(runs[i].clone()) }
+    result
+}
+
+/// On a tie, the record of the second run comes first, as in Java.
+priv fn merge_two_runs(sp: SortPlan, p1: TempTable, p2: TempTable, mut tx: simpledb.tx.Transaction) -> TempTable needs { simpledb.System } fails { simpledb.DbError } {
+    let src1 = p1.open(mut tx)?
+    let src2 = p2.open(mut tx)?
+    let result = TempTable.new(mut tx, sp.sch)?
+    let dest = result.open(mut tx)?
+
+    let hasmore1 = src1.next(mut tx)?
+    let hasmore2 = src2.next(mut tx)?
+    while hasmore1 && hasmore2 {
+        if sp.comp.compare(src1, src2, mut tx)? == .Less {
+            hasmore1 = copy(sp, mut src1, mut dest, mut tx)?
+        } else {
+            hasmore2 = copy(sp, mut src2, mut dest, mut tx)?
+        }
+    }
+    while hasmore1 { hasmore1 = copy(sp, mut src1, mut dest, mut tx)? }
+    while hasmore2 { hasmore2 = copy(sp, mut src2, mut dest, mut tx)? }
+    src1.close(mut tx)?
+    src2.close(mut tx)?
+    dest.close(mut tx)?
+    result
+}
+
+/// Copies the current record, and moves to the next one.
+priv fn copy(sp: SortPlan, mut src: simpledb.query.Scan, mut dest: simpledb.query.Scan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    copy_record(src, mut dest, sp.sch, mut tx)?
+    src.next(mut tx)?
+}

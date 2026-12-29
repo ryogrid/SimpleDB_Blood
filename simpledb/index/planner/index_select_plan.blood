@@ -1,0 +1,30 @@
+namespace simpledb.index.planner
+
+/// The plan of an indexed select. The underlying plan must be a table plan.
+pub struct IndexSelectPlan {
+    priv p: simpledb.plan.Plan
+    priv ii: simpledb.metadata.IndexInfo
+    priv val: simpledb.query.Constant
+}
+
+pub fn IndexSelectPlan.new(move p: simpledb.plan.Plan, ii: simpledb.metadata.IndexInfo, val: simpledb.query.Constant) -> IndexSelectPlan {
+    IndexSelectPlan { p, ii: ii.clone(), val: val.clone() }
+}
+
+/// Fails if the underlying plan is not a table plan.
+pub fn IndexSelectPlan.open(isp: IndexSelectPlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    let ts = isp.p.open(mut tx)?.into_table_scan()?
+    let idx = isp.ii.open(mut tx)?
+    .IndexSelect(Box.new(simpledb.index.query.IndexSelectScan.new(move ts, move idx, isp.val, mut tx)?))
+}
+
+/// The cost of the index search plus one block for each record.
+pub fn IndexSelectPlan.blocks_accessed(isp: IndexSelectPlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } {
+    std.i32.wrapping_add(isp.ii.blocks_accessed(tx)?, isp.records_output())
+}
+
+pub fn IndexSelectPlan.records_output(isp: IndexSelectPlan) -> i32 { isp.ii.records_output() }
+
+pub fn IndexSelectPlan.distinct_values(isp: IndexSelectPlan, fldname: str) -> i32 { isp.ii.distinct_values(fldname) }
+
+pub fn IndexSelectPlan.schema(isp: IndexSelectPlan) -> simpledb.record.Schema { isp.p.schema() }

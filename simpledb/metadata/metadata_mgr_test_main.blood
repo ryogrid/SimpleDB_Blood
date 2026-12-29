@@ -1,0 +1,59 @@
+/// Exercises the four parts of the metadata manager.
+namespace simpledb.metadata.metadata_mgr_test
+
+pub fn main() needs { simpledb.System, std.sys.Random } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("metadatamgrtest", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let mdm = simpledb.metadata.MetadataMgr.new(true, .Hash, mut tx)?
+    defer simpledb.metadata.MetadataMgr.close(move mdm)
+
+    let sch = simpledb.record.Schema.new()
+    sch.add_int_field("A")
+    sch.add_string_field("B", 9)
+
+    // Part 1: Table Metadata
+    mdm.create_table("MyTable", sch, mut tx)?
+    let layout = mdm.get_layout("MyTable", mut tx)?
+    simpledb.println("MyTable has slot size ${layout.slot_size()}")
+    simpledb.println("Its fields are:")
+    let sch2 = layout.schema()
+    for fldname in sch2.fields() {
+        let field_type = if sch2.field_type(fldname)? == simpledb.record.INTEGER { "int" } else { "varchar(${sch2.length(fldname)?})" }
+        simpledb.println("$fldname: $field_type")
+    }
+
+    // Part 2: Statistics Metadata
+    let ts = simpledb.record.TableScan.new(mut tx, "MyTable", layout)?
+    for _ in 0..50 {
+        ts.insert(mut tx)?
+        let n = simpledb.java.random_int(50)?
+        ts.set_int(mut tx, "A", n)?
+        ts.set_string(mut tx, "B", "rec$n")?
+    }
+    let si = mdm.get_stat_info("MyTable", layout, mut tx)?
+    simpledb.println("B(MyTable) = ${si.blocks_accessed()}")
+    simpledb.println("R(MyTable) = ${si.records_output()}")
+    simpledb.println("V(MyTable,A) = ${si.distinct_values("A")}")
+    simpledb.println("V(MyTable,B) = ${si.distinct_values("B")}")
+
+    // Part 3: View Metadata
+    let viewdef = "select B from MyTable where A = 1"
+    mdm.create_view("viewA", viewdef, mut tx)?
+    let v = mdm.get_view_def("viewA", mut tx)? ?? "null"
+    simpledb.println("View def = $v")
+
+    // Part 4: Index Metadata
+    mdm.create_index("indexA", "MyTable", "A", mut tx)?
+    mdm.create_index("indexB", "MyTable", "B", mut tx)?
+    let idxmap = mdm.get_index_info("MyTable", mut tx)?
+    for fldname in ["A", "B"] {
+        let ii = idxmap.lookup_str(fldname) ?? fail simpledb.DbError.null_pointer("no index on $fldname")
+        simpledb.println("B(index$fldname) = ${ii.blocks_accessed(tx)?}")
+        simpledb.println("R(index$fldname) = ${ii.records_output()}")
+        simpledb.println("V(index$fldname,A) = ${ii.distinct_values("A")}")
+        simpledb.println("V(index$fldname,B) = ${ii.distinct_values("B")}")
+    }
+    tx.commit()?
+}

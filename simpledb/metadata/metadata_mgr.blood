@@ -1,0 +1,55 @@
+namespace simpledb.metadata
+
+/// The single point of access to the system's metadata.
+pub linear struct MetadataMgr {
+    priv tblmgr: TableMgr
+    priv viewmgr: ViewMgr
+    priv statmgr: StatMgr
+    priv idxmgr: IndexMgr
+}
+
+pub fn MetadataMgr.new(isnew: bool, kind: simpledb.index.IndexKind, mut tx: simpledb.tx.Transaction) -> MetadataMgr needs { simpledb.System } fails { simpledb.DbError } {
+    let tblmgr = TableMgr.new(isnew, mut tx)?
+    let viewmgr = ViewMgr.new(isnew, tblmgr, mut tx)?
+    let statmgr = StatMgr.new(tblmgr, mut tx)?
+    errdefer StatMgr.close(move statmgr)
+    let idxmgr = IndexMgr.new(isnew, tblmgr, kind, mut tx)?
+    MetadataMgr { tblmgr, viewmgr, statmgr, idxmgr }
+}
+
+pub fn MetadataMgr.share(m: MetadataMgr) -> MetadataMgr {
+    MetadataMgr { tblmgr: m.tblmgr.clone(), viewmgr: m.viewmgr.clone(), statmgr: m.statmgr.share(), idxmgr: m.idxmgr.clone() }
+}
+
+pub fn MetadataMgr.close(move m: MetadataMgr) {
+    let MetadataMgr { tblmgr: _, viewmgr: _, statmgr, idxmgr: _ } = move m
+    statmgr.close()
+}
+
+pub fn MetadataMgr.create_table(m: MetadataMgr, tblname: str, sch: simpledb.record.Schema, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    m.tblmgr.create_table(tblname, sch, mut tx)?
+}
+
+pub fn MetadataMgr.get_layout(m: MetadataMgr, tblname: str, mut tx: simpledb.tx.Transaction) -> simpledb.record.Layout needs { simpledb.System } fails { simpledb.DbError } {
+    m.tblmgr.get_layout(tblname, mut tx)?
+}
+
+pub fn MetadataMgr.create_view(m: MetadataMgr, viewname: str, viewdef: str, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    m.viewmgr.create_view(viewname, viewdef, mut tx)?
+}
+
+pub fn MetadataMgr.get_view_def(m: MetadataMgr, viewname: str, mut tx: simpledb.tx.Transaction) -> Option<str> needs { simpledb.System } fails { simpledb.DbError } {
+    m.viewmgr.get_view_def(viewname, mut tx)?
+}
+
+pub fn MetadataMgr.create_index(m: MetadataMgr, idxname: str, tblname: str, fldname: str, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    m.idxmgr.create_index(idxname, tblname, fldname, mut tx)?
+}
+
+pub fn MetadataMgr.get_index_info(m: MetadataMgr, tblname: str, mut tx: simpledb.tx.Transaction) -> Map<str, IndexInfo> needs { simpledb.System } fails { simpledb.DbError } {
+    m.idxmgr.get_index_info(tblname, m.statmgr, mut tx)?
+}
+
+pub fn MetadataMgr.get_stat_info(m: MetadataMgr, tblname: str, layout: simpledb.record.Layout, mut tx: simpledb.tx.Transaction) -> StatInfo needs { simpledb.System } fails { simpledb.DbError } {
+    m.statmgr.get_stat_info(tblname, layout, mut tx)?
+}

@@ -1,0 +1,16 @@
+namespace simpledb.parse
+
+/// Data for the SQL *create view* statement.
+pub struct CreateViewData {
+    priv viewname: str
+    priv qrydata: QueryData
+}
+
+pub fn CreateViewData.new(move viewname: str, move qrydata: QueryData) -> CreateViewData {
+    CreateViewData { viewname, qrydata }
+}
+
+pub fn CreateViewData.view_name(d: CreateViewData) -> str { d.viewname.clone() }
+
+/// The definition of the view, as the text of a query.
+pub fn CreateViewData.view_def(d: CreateViewData) -> str { "${d.qrydata}" }

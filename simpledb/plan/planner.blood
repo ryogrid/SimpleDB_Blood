@@ -1,0 +1,32 @@
+namespace simpledb.plan
+
+/// Executes SQL statements.
+@derive(Copy)
+pub struct Planner {
+    priv qplanner: QueryPlanner
+    priv uplanner: UpdatePlanner
+}
+
+pub fn Planner.new(qplanner: QueryPlanner, uplanner: UpdatePlanner) -> Planner { Planner { qplanner, uplanner } }
+
+/// Creates a plan for an SQL select statement. Like the original, it does not verify the query,
+/// although it should.
+pub fn Planner.create_query_plan(p: Planner, qry: str, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> Plan needs { simpledb.System } fails { simpledb.DbError } {
+    let parser = simpledb.parse.Parser.new(qry)
+    let data = parser.query()?
+    p.qplanner.create_plan(data, mdm, mut tx)?
+}
+
+/// Executes an SQL insert, delete, modify, or create statement, and returns the number of affected
+/// records. Like the original, it does not verify the statement, although it should.
+pub fn Planner.execute_update(p: Planner, cmd: str, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let parser = simpledb.parse.Parser.new(cmd)
+    match parser.update_cmd()? {
+        .Insert(data) => p.uplanner.execute_insert(data, mdm, mut tx)?
+        .Delete(data) => p.uplanner.execute_delete(data, mdm, mut tx)?
+        .Modify(data) => p.uplanner.execute_modify(data, mdm, mut tx)?
+        .CreateTable(data) => p.uplanner.execute_create_table(data, mdm, mut tx)?
+        .CreateView(data) => p.uplanner.execute_create_view(data, mdm, mut tx)?
+        .CreateIndex(data) => p.uplanner.execute_create_index(data, mdm, mut tx)?
+    }
+}

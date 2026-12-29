@@ -1,0 +1,46 @@
+namespace simpledb.record
+
+/// The structure of a record: the offset of each field, and the size of a record slot.
+pub struct Layout {
+    priv schema: Schema
+    priv offsets: Map<str, i32>
+    priv slotsize: i32
+}
+
+/// Computes the physical layout for a schema, when a table is created.
+pub fn Layout.new(schema: Schema) -> Layout fails { simpledb.DbError } {
+    let offsets: Map<str, i32> = Map.new()
+    let pos = simpledb.file.INT_BYTES // leave space for the empty/inuse flag
+    for fldname in schema.fields() {
+        offsets.insert(fldname.clone(), pos)
+        pos = std.i32.wrapping_add(pos, length_in_bytes(schema, fldname)?)
+    }
+    Layout { schema: schema.clone(), offsets, slotsize: pos }
+}
+
+/// Creates a layout from metadata read from the catalog.
+pub fn Layout.from_catalog(move schema: Schema, move offsets: Map<str, i32>, slotsize: i32) -> Layout {
+    Layout { schema, offsets, slotsize }
+}
+
+pub fn Layout.schema(l: Layout) -> view Schema { l.schema }
+
+/// The offset of a field in a slot.
+pub fn Layout.offset(l: Layout, fldname: str) -> i32 fails { simpledb.DbError } {
+    l.offsets.lookup_str(fldname) ?? fail simpledb.DbError.null_pointer("unknown field $fldname")
+}
+
+/// The size of a slot in bytes.
+pub fn Layout.slot_size(l: Layout) -> i32 { l.slotsize }
+
+/// Whether at least one record fits into a block. Java does not ask, and then appends blocks or
+/// formats a page for ever.
+pub fn Layout.fits(l: Layout, blocksize: i32) -> bool { l.slotsize > 0 && l.slotsize <= blocksize }
+
+priv fn length_in_bytes(schema: Schema, fldname: str) -> i32 fails { simpledb.DbError } {
+    if schema.field_type(fldname)? == INTEGER {
+        simpledb.file.INT_BYTES
+    } else {
+        simpledb.file.Page.max_length(schema.length(fldname)?)
+    }
+}

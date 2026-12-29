@@ -1,0 +1,25 @@
+/// Says for each line of input what kind of SQL statement it is.
+namespace simpledb.parse.parser_test_actions
+
+pub fn main() needs { std.sys.Stdio } {
+    let sc = std.io.StdinLineReader.new(std.io.Options {})
+    simpledb.print("Enter an SQL statement: ")
+    while next_line(mut sc) is .Some(s) {
+        match move (try describe(s)) {
+            .Ok(result) => simpledb.println("Your statement is: $result")
+            .Err(_) => simpledb.println("Your statement is illegal")
+        }
+        simpledb.print("Enter an SQL statement: ")
+    }
+}
+
+priv fn describe(s: str) -> str fails { simpledb.DbError } {
+    let p = simpledb.parse.Parser.new(s)
+    if s.starts_with("select") { "${p.query()?}" } else { "class ${p.update_cmd()?.class_name()}" }
+}
+
+/// The next line of the input, or `None` at its end or if it cannot be read.
+priv fn next_line(mut sc: std.io.StdinLineReader) -> Option<str> needs { std.sys.Stdio } {
+    let line: Option<Option<str>> = try sc.next_line()
+    line ?? .None
+}

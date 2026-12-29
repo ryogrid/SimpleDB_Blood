@@ -1,0 +1,16 @@
+namespace simpledb.parse
+
+/// Data for the SQL *delete* statement.
+pub struct DeleteData {
+    priv tblname: str
+    priv pred: simpledb.query.Predicate
+}
+
+pub fn DeleteData.new(move tblname: str, move pred: simpledb.query.Predicate) -> DeleteData {
+    DeleteData { tblname, pred }
+}
+
+pub fn DeleteData.table_name(d: DeleteData) -> str { d.tblname.clone() }
+
+/// Which records to delete.
+pub fn DeleteData.pred(d: DeleteData) -> view simpledb.query.Predicate { d.pred }

@@ -1,0 +1,225 @@
+/// Exercises the parts of SimpleDB that its default configuration does not use: the heuristic, better
+/// and index planners, the B-tree, and the operators for sorting, grouping, materializing and
+/// multi-buffer products. tools/java/Operators.java does the same.
+namespace tools.operators
+
+priv struct Random {
+    seed: i32
+}
+
+priv fn Random.next(mut r: Random, n: i32) -> i32 {
+    let product = r.seed.to_i64() * 1103515245 + 12345
+    r.seed = (product & 0x7fffffff).to_i32()
+    (r.seed >> 8) % n
+}
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("opsdb", 400, 64)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let mdm = create_metadata(db)?
+    defer simpledb.metadata.MetadataMgr.close(move mdm)
+    run(db, mdm)?
+}
+
+priv fn create_metadata(db: simpledb.server.SimpleDB) -> simpledb.metadata.MetadataMgr needs { simpledb.System } fails { simpledb.DbError } {
+    let planner = simpledb.plan.Planner.new(.Heuristic, .Index)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let mdm = simpledb.metadata.MetadataMgr.new(true, .Hash, mut tx)?
+    errdefer simpledb.metadata.MetadataMgr.close(move mdm)
+    for s in [
+        "create table student(sid int, sname varchar(10), majorid int, gradyear int)",
+        "create table dept(did int, dname varchar(8))",
+        "create table enroll(eid int, studentid int, grade varchar(2))",
+        "create index idxmajor on student(majorid)",
+        "create index idxsid on student(sid)",
+        "create index idxname on student(sname)",
+        "create index idxstud on enroll(studentid)",
+    ] {
+        let _ = planner.execute_update(s, mdm, mut tx)?
+    }
+    tx.commit()?
+    mdm
+}
+
+priv fn run(db: simpledb.server.SimpleDB, mdm: simpledb.metadata.MetadataMgr) needs { simpledb.System } fails { simpledb.DbError } {
+    let r = Random { seed: 12345 }
+    let planner = simpledb.plan.Planner.new(.Heuristic, .Index)
+    let better = simpledb.plan.Planner.new(.Better, .Basic)
+    let depts: Vec<str> = []
+    for i in 0..8 { depts.push("insert into dept(did, dname) values(${i * 10}, 'dept$i')") }
+    let _ = updates(db, mdm, planner, depts)?
+    for i in 0..90 {
+        let sname = r.next(40)
+        let majorid = r.next(8) * 10
+        let gradyear = 2018 + r.next(5)
+        let studentid = r.next(90)
+        let grade = ["A", "B", "C", "D", "E"][r.next(5).to_u64()].clone()
+        let _ = updates(db, mdm, planner, [
+            "insert into student(sid, sname, majorid, gradyear) values($i, 'st$sname', $majorid, $gradyear)",
+            "insert into enroll(eid, studentid, grade) values(${1000 + i}, $studentid, '$grade')",
+        ])?
+    }
+    for q in [
+        "select sid, sname from student where majorid = 20",
+        "select sid, majorid from student where sname = 'st7'",
+        "select sname, dname from student, dept where majorid = did",
+        "select sname, dname from dept, student where majorid = did and sid = 17",
+        "select sname, grade from student, enroll where sid = studentid and gradyear = 2020",
+        "select sname, dname, grade from student, dept, enroll where sid = studentid and majorid = did",
+        "select sname, dname, grade from enroll, dept, student where sid = studentid and majorid = did and grade = 'A'",
+        "select did, eid from dept, enroll where grade = 'B'",
+        "select sid from student where sid = 1000",
+    ] {
+        query(db, mdm, "heuristic", planner, q)?
+        query(db, mdm, "better", better, q)?
+    }
+
+    let counts = updates(db, mdm, planner, [
+        "update student set majorid = 70 where majorid = 20",
+        "delete from student where gradyear = 2019",
+        "update student set sname = 'new' where sid = 3",
+    ])?
+    simpledb.println("${counts[0]} updated\n${counts[1]} deleted\n${counts[2]} updated")
+    query(db, mdm, "heuristic", planner, "select sid, sname from student where majorid = 20")?
+    query(db, mdm, "heuristic", planner, "select sid, sname from student where majorid = 70")?
+    query(db, mdm, "heuristic", planner, "select sid from student where sname = 'new'")?
+    query(db, mdm, "heuristic", planner, "select sname, dname from student, dept where majorid = did")?
+
+    operators(db, mdm)?
+    btree(db, true, mut r)?
+    btree(db, false, mut r)?
+    let size: i32 = 0
+    while size < 200 {
+        for avail in [0i32, 3, 6, 9] {
+            simpledb.print("${simpledb.multibuffer.BufferNeeds.best_root(avail, size)}/${simpledb.multibuffer.BufferNeeds.best_factor(avail, size)} ")
+        }
+        size += 7
+    }
+    simpledb.println("")
+    for n in [0i32, 1, 5, 100, 12345] {
+        for rpb in [1i32, 2, 19, 100] { simpledb.print("${simpledb.index.btree.BTreeIndex.search_cost(n, rpb)} ") }
+    }
+    simpledb.println("")
+}
+
+/// Executes statements in one transaction, and returns the numbers of affected records.
+priv fn updates(db: simpledb.server.SimpleDB, mdm: simpledb.metadata.MetadataMgr, planner: simpledb.plan.Planner, cmds: [str]) -> Vec<i32> needs { simpledb.System } fails { simpledb.DbError } {
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let counts: Vec<i32> = []
+    for cmd in cmds { counts.push(planner.execute_update(cmd, mdm, mut tx)?) }
+    tx.commit()?
+    counts
+}
+
+priv fn query(db: simpledb.server.SimpleDB, mdm: simpledb.metadata.MetadataMgr, name: str, planner: simpledb.plan.Planner, q: str) needs { simpledb.System } fails { simpledb.DbError } {
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    simpledb.println("$name: $q")
+    let p = planner.create_query_plan(q, mdm, mut tx)?
+    print(p, mut tx)?
+    tx.commit()?
+}
+
+/// Prints a plan's estimates and its output, and counts the output again after a rewind.
+priv fn print(p: simpledb.plan.Plan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    simpledb.println("B=${p.blocks_accessed(tx)?} R=${p.records_output()?}")
+    let sch = p.schema()
+    for f in sch.fields() {
+        simpledb.print("$f:${sch.field_type(f)?}:${sch.length(f)?} V=${p.distinct_values(f)?}; ")
+    }
+    simpledb.println("")
+    let s = p.open(mut tx)?
+    for round in 0..2 {
+        let count: i32 = 0
+        while s.next(mut tx)? {
+            count += 1
+            if round == 0 {
+                for f in sch.fields() { simpledb.print("${s.get_val(mut tx, f)?} ") }
+                simpledb.println("")
+            }
+        }
+        simpledb.println("$count records")
+        s.before_first(mut tx)?
+    }
+    s.close(mut tx)?
+    simpledb.println("available ${tx.available_buffs()}")
+}
+
+priv fn operators(db: simpledb.server.SimpleDB, mdm: simpledb.metadata.MetadataMgr) needs { simpledb.System } fails { simpledb.DbError } {
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let student: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "student", mdm)?))
+    let dept: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "dept", mdm)?))
+    let enroll: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "enroll", mdm)?))
+    simpledb.println("materialize")
+    print(.Materialize(Box.new(simpledb.materialize.MaterializePlan.new(enroll.clone()))), mut tx)?
+    simpledb.println("sort by one field")
+    print(.Sort(Box.new(simpledb.materialize.SortPlan.new(student.clone(), ["sname"]))), mut tx)?
+    simpledb.println("sort by two fields")
+    print(.Sort(Box.new(simpledb.materialize.SortPlan.new(student.clone(), ["gradyear", "majorid"]))), mut tx)?
+    simpledb.println("group")
+    let count_sid: simpledb.materialize.AggregationFn = .Count(simpledb.materialize.CountFn.new("sid"))
+    let max_year: simpledb.materialize.AggregationFn = .Max(simpledb.materialize.MaxFn.new("gradyear"))
+    let max_name: simpledb.materialize.AggregationFn = .Max(simpledb.materialize.MaxFn.new("sname"))
+    print(.GroupBy(Box.new(simpledb.materialize.GroupByPlan.new(student, ["majorid"], [count_sid.clone(), move max_year, move max_name])?)), mut tx)?
+    simpledb.println("group by two fields")
+    print(.GroupBy(Box.new(simpledb.materialize.GroupByPlan.new(student, ["gradyear", "majorid"], [move count_sid])?)), mut tx)?
+    simpledb.println("group by nothing")
+    let max_grade: simpledb.materialize.AggregationFn = .Max(simpledb.materialize.MaxFn.new("grade"))
+    let count_eid: simpledb.materialize.AggregationFn = .Count(simpledb.materialize.CountFn.new("eid"))
+    print(.GroupBy(Box.new(simpledb.materialize.GroupByPlan.new(enroll, [], [move max_grade, move count_eid])?)), mut tx)?
+    simpledb.println("multi-buffer product")
+    print(.MultibufferProduct(Box.new(simpledb.multibuffer.MultibufferProductPlan.new(dept.clone(), enroll.clone())?)), mut tx)?
+    simpledb.println("optimized product")
+    print(.OptimizedProduct(Box.new(simpledb.plan.OptimizedProductPlan.new(student, dept, tx)?)), mut tx)?
+    simpledb.println("sort of nothing")
+    let none = simpledb.query.Predicate.from_term(simpledb.query.Term.new(.Field("sid"), .Val(.Int(-1))))
+    let nothing: simpledb.plan.Plan = .Select(Box.new(simpledb.plan.SelectPlan.new(student.clone(), none)))
+    if (try simpledb.materialize.SortPlan.new(move nothing, ["sid"]).open(mut tx)) is .Err(.Runtime(message)) {
+        simpledb.println(if message.starts_with("java.lang.IndexOutOfBoundsException") { "java.lang.IndexOutOfBoundsException" } else { message })
+    }
+    tx.commit()?
+}
+
+/// Fills a B-tree with random and with equal keys, in transactions small enough for the buffers.
+priv fn btree(db: simpledb.server.SimpleDB, ints: bool, mut r: Random) needs { simpledb.System } fails { simpledb.DbError } {
+    let sch = simpledb.record.Schema.new()
+    sch.add_int_field("block")
+    sch.add_int_field("id")
+    if ints { sch.add_int_field("dataval") } else { sch.add_string_field("dataval", 10) }
+    let layout = simpledb.record.Layout.new(sch)?
+    let name = if ints { "bti" } else { "bts" }
+    let keys: Vec<simpledb.query.Constant> = []
+    for i in 0i32..600 {
+        let k = if i % 4 == 0 { 77 } else { r.next(300) - 100 }
+        keys.push(key(ints, k))
+        let tx = db.new_tx()?
+        defer simpledb.tx.Transaction.close(move tx)
+        let idx = simpledb.index.btree.BTreeIndex.new(mut tx, name, layout)?
+        idx.insert(mut tx, key(ints, k), simpledb.record.RID.new(i, i % 7))?
+        idx.close(mut tx)?
+        tx.commit()?
+    }
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let idx = simpledb.index.btree.BTreeIndex.new(mut tx, name, layout)?
+    let i: i32 = 0
+    while i < 600 {
+        idx.delete(mut tx, keys[i.to_u64()], simpledb.record.RID.new(i, i % 7))?
+        i += 5
+    }
+    let k: i32 = -101
+    while k < 202 {
+        idx.before_first(mut tx, key(ints, k))?
+        simpledb.print("$k:")
+        while idx.next(mut tx)? { simpledb.print(" ${idx.get_data_rid(mut tx)?}") }
+        simpledb.println("")
+        k += 3
+    }
+    idx.close(mut tx)?
+    tx.commit()?
+}
+
+priv fn key(ints: bool, k: i32) -> simpledb.query.Constant { if ints { .Int(k) } else { .Str("k$k") } }

@@ -1,0 +1,53 @@
+namespace simpledb.multibuffer
+
+/// The plan of a multi-buffer product.
+pub struct MultibufferProductPlan {
+    /// The left plan, materialized.
+    priv lhs: simpledb.plan.Plan
+    priv rhs: simpledb.plan.Plan
+    priv schema: simpledb.record.Schema
+}
+
+pub fn MultibufferProductPlan.new(move lhs: simpledb.plan.Plan, move rhs: simpledb.plan.Plan) -> MultibufferProductPlan fails { simpledb.DbError } {
+    let schema = simpledb.record.Schema.new()
+    schema.add_all(lhs.schema())?
+    schema.add_all(rhs.schema())?
+    MultibufferProductPlan { lhs: .Materialize(Box.new(simpledb.materialize.MaterializePlan.new(move lhs))), rhs, schema }
+}
+
+/// Materializes both sides, and scans the left one once for each chunk of the right one.
+pub fn MultibufferProductPlan.open(mp: MultibufferProductPlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    let leftscan = mp.lhs.open(mut tx)?
+    let tt = copy_records_from(mp.rhs, mut tx)?
+    .MultibufferProduct(Box.new(MultibufferProductScan.new(mut tx, move leftscan, tt.table_name(), tt.get_layout())?))
+}
+
+/// B(p2) + B(p1) * C(p2), where C(p2) is the number of chunks, a guess that depends on the number of
+/// available buffers.
+pub fn MultibufferProductPlan.blocks_accessed(mp: MultibufferProductPlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } {
+    let avail = tx.available_buffs()
+    let size = simpledb.materialize.materialized_blocks(mp.rhs, tx)?
+    let numchunks = simpledb.java.div(size, avail)?
+    std.i32.wrapping_add(mp.rhs.blocks_accessed(tx)?, std.i32.wrapping_mul(mp.lhs.blocks_accessed(tx)?, numchunks))
+}
+
+pub fn MultibufferProductPlan.records_output(mp: MultibufferProductPlan) -> i32 fails { simpledb.DbError } {
+    std.i32.wrapping_mul(mp.lhs.records_output()?, mp.rhs.records_output()?)
+}
+
+pub fn MultibufferProductPlan.distinct_values(mp: MultibufferProductPlan, fldname: str) -> i32 fails { simpledb.DbError } {
+    if mp.lhs.schema().has_field(fldname) { mp.lhs.distinct_values(fldname)? } else { mp.rhs.distinct_values(fldname)? }
+}
+
+pub fn MultibufferProductPlan.schema(mp: MultibufferProductPlan) -> simpledb.record.Schema { mp.schema.clone() }
+
+priv fn copy_records_from(p: simpledb.plan.Plan, mut tx: simpledb.tx.Transaction) -> simpledb.materialize.TempTable needs { simpledb.System } fails { simpledb.DbError } {
+    let src = p.open(mut tx)?
+    let sch = p.schema()
+    let t = simpledb.materialize.TempTable.new(mut tx, sch)?
+    let dest = t.open(mut tx)?
+    while src.next(mut tx)? { simpledb.materialize.copy_record(src, mut dest, sch, mut tx)? }
+    src.close(mut tx)?
+    dest.close(mut tx)?
+    t
+}

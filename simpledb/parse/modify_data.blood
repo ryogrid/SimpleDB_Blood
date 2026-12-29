@@ -1,0 +1,24 @@
+namespace simpledb.parse
+
+/// Data for the SQL *update* statement.
+pub struct ModifyData {
+    priv tblname: str
+    priv fldname: str
+    priv newval: simpledb.query.Expression
+    priv pred: simpledb.query.Predicate
+}
+
+pub fn ModifyData.new(move tblname: str, move fldname: str, move newval: simpledb.query.Expression, move pred: simpledb.query.Predicate) -> ModifyData {
+    ModifyData { tblname, fldname, newval, pred }
+}
+
+pub fn ModifyData.table_name(d: ModifyData) -> str { d.tblname.clone() }
+
+/// The field to change.
+pub fn ModifyData.target_field(d: ModifyData) -> str { d.fldname.clone() }
+
+/// Its new value, which may mention other fields.
+pub fn ModifyData.new_value(d: ModifyData) -> view simpledb.query.Expression { d.newval }
+
+/// Which records to change.
+pub fn ModifyData.pred(d: ModifyData) -> view simpledb.query.Predicate { d.pred }

@@ -1,0 +1,81 @@
+/// Results the Java version silently takes from the Java platform: string hashing and comparison,
+/// `HashMap` iteration order, integer division, and random numbers.
+namespace simpledb.java
+
+/// The UTF-16 code units of `s`, which is what a Java `String` consists of.
+pub fn utf16(s: str) -> Vec<u16> {
+    let units: Vec<u16> = Vec.with_capacity(s.len())
+    for c in s.chars() {
+        let cp: u32 = c
+        if cp < 0x10000 {
+            units.push(cp.to_u16())
+        } else {
+            let v = cp - 0x10000
+            units.push((0xD800 + (v >> 10)).to_u16())
+            units.push((0xDC00 + (v & 0x3FF)).to_u16())
+        }
+    }
+    units
+}
+
+/// `String.length`
+pub fn length(s: str) -> i32 {
+    let n: i32 = 0
+    for c in s.chars() {
+        let cp: u32 = c
+        n += if cp < 0x10000 { 1 } else { 2 }
+    }
+    n
+}
+
+/// `String.hashCode`
+pub fn hash_code(s: str) -> i32 {
+    let h: i32 = 0
+    for u in utf16(s) {
+        h = std.i32.wrapping_add(std.i32.wrapping_mul(h, 31), u.to_i32())
+    }
+    h
+}
+
+/// `String.compareTo`, reduced to its sign.
+pub fn compare(a: str, b: str) -> Ordering {
+    let x = utf16(a)
+    let y = utf16(b)
+    let n = std.num.min(x.len(), y.len())
+    for i in 0..n {
+        if x[i] != y[i] { return x[i].cmp(y[i]) }
+    }
+    x.len().cmp(y.len())
+}
+
+/// `a / b` for `int`: fails for a zero divisor, and wraps for `MIN_VALUE / -1`.
+pub fn div(a: i32, b: i32) -> i32 fails { simpledb.DbError } {
+    if b == 0 { fail .Runtime("java.lang.ArithmeticException: / by zero") }
+    if b == -1 { std.i32.wrapping_neg(a) } else { a / b }
+}
+
+/// The order in which a `java.util.HashMap` with these keys iterates over them. `keys` holds
+/// distinct keys in the order of their first insertion.
+///
+/// The map has 16 buckets and doubles them when it holds more than three quarters as many entries.
+/// Splitting a bucket keeps the insertion order inside it.
+pub fn hash_map_order(keys: [str]) -> Vec<str> {
+    let buckets: u32 = 16
+    while keys.len() > (buckets - buckets / 4).to_u64() { buckets *= 2 }
+    let out: Vec<str> = Vec.with_capacity(keys.len())
+    for b in 0..buckets {
+        for k in keys {
+            let h = hash_code(k).to_u32()
+            if ((h ^ (h >> 16)) & (buckets - 1)) == b { out.push(k.clone()) }
+        }
+    }
+    out
+}
+
+/// `(int) Math.round(Math.random() * n)`, a random number from 0 to n. The two ends come up half as
+/// often as the numbers between them.
+pub fn random_int(n: i32) -> i32 needs { std.sys.Random } fails { simpledb.DbError } {
+    if n <= 0 { return 0 }
+    let halves = std.rand.below(std.rand.Bound(2 * n.to_u64())) catch { e => fail simpledb.DbError.runtime("no random numbers: $e") }
+    ((halves + 1) / 2).to_i32()
+}

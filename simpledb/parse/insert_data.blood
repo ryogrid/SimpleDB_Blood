@@ -1,0 +1,21 @@
+namespace simpledb.parse
+
+/// Data for the SQL *insert* statement.
+pub struct InsertData {
+    priv tblname: str
+    priv flds: Vec<str>
+    priv vals: Vec<simpledb.query.Constant>
+}
+
+pub fn InsertData.new(move tblname: str, move flds: Vec<str>, move vals: Vec<simpledb.query.Constant>) -> InsertData {
+    InsertData { tblname, flds, vals }
+}
+
+/// The name of the affected table.
+pub fn InsertData.table_name(d: InsertData) -> str { d.tblname.clone() }
+
+/// The fields for which values are given.
+pub fn InsertData.fields(d: InsertData) -> [str] { d.flds.view_of() }
+
+/// The values, one for each field in `fields`. The parser does not check that.
+pub fn InsertData.vals(d: InsertData) -> [simpledb.query.Constant] { d.vals.view_of() }

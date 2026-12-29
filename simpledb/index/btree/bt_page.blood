@@ -1,0 +1,207 @@
+namespace simpledb.index.btree
+
+/// What B-tree directory and leaf blocks have in common: sorted records, and an integer flag at the
+/// start of the block. The number of records follows the flag.
+pub struct BTPage {
+    priv currentblk: simpledb.file.BlockId
+    priv layout: simpledb.record.Layout
+    priv is_open: bool
+}
+
+/// Pins the block.
+pub fn BTPage.new(mut tx: simpledb.tx.Transaction, currentblk: simpledb.file.BlockId, layout: simpledb.record.Layout) -> BTPage needs { simpledb.System } fails { simpledb.DbError } {
+    tx.pin(currentblk)?
+    BTPage { currentblk: currentblk.clone(), layout: layout.clone(), is_open: true }
+}
+
+/// The slot before the first record with this key or a larger one. It is -1 if all are at least as
+/// large.
+pub fn BTPage.find_slot_before(p: BTPage, mut tx: simpledb.tx.Transaction, searchkey: simpledb.query.Constant) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let slot: i32 = 0
+    while slot < p.get_num_recs(mut tx)? && p.get_data_val(mut tx, slot)?.compare_to(searchkey)? == .Less {
+        slot += 1
+    }
+    slot - 1
+}
+
+/// Unpins the block. Closing a page twice is allowed.
+pub fn BTPage.close(mut p: BTPage, mut tx: simpledb.tx.Transaction) fails { simpledb.DbError } {
+    if p.is_open { tx.unpin(p.currentblk)? }
+    p.is_open = false
+}
+
+/// Whether the block has no room for another record.
+pub fn BTPage.is_full(p: BTPage, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    slotpos(p, p.get_num_recs(mut tx)? + 1) >= tx.block_size()
+}
+
+/// Moves the records from `splitpos` on to a new block, and gives the new block this flag.
+pub fn BTPage.split(p: BTPage, mut tx: simpledb.tx.Transaction, splitpos: i32, flag: i32) -> simpledb.file.BlockId needs { simpledb.System } fails { simpledb.DbError } {
+    let newblk = p.append_new(mut tx, flag)?
+    let newpage = BTPage.new(mut tx, newblk, p.layout)?
+    transfer_recs(p, mut tx, splitpos, newpage)?
+    newpage.set_flag(mut tx, flag)?
+    newpage.close(mut tx)?
+    newblk
+}
+
+/// The value of the record in a slot. The slot may be one past the last record.
+pub fn BTPage.get_data_val(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32) -> simpledb.query.Constant needs { simpledb.System } fails { simpledb.DbError } {
+    get_val(p, mut tx, slot, "dataval")?
+}
+
+pub fn BTPage.get_flag(p: BTPage, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } { tx.get_int(p.currentblk, 0)? }
+
+pub fn BTPage.set_flag(p: BTPage, mut tx: simpledb.tx.Transaction, val: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    tx.set_int(p.currentblk, 0, val, true)?
+}
+
+/// Appends a formatted block to the index file. As in Java, the block stays pinned until the
+/// transaction ends.
+pub fn BTPage.append_new(p: BTPage, mut tx: simpledb.tx.Transaction, flag: i32) -> simpledb.file.BlockId needs { simpledb.System } fails { simpledb.DbError } {
+    let blk = tx.append(p.currentblk.file_name())?
+    tx.pin(blk)?
+    p.format(mut tx, blk, flag)?
+    blk
+}
+
+/// Fills a block with empty records. The changes are not logged.
+pub fn BTPage.format(p: BTPage, mut tx: simpledb.tx.Transaction, blk: simpledb.file.BlockId, flag: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    tx.set_int(blk, 0, flag, false)?
+    tx.set_int(blk, simpledb.file.INT_BYTES, 0, false)? // #records = 0
+    let recsize = p.layout.slot_size()
+    let pos = 2 * simpledb.file.INT_BYTES
+    while pos + recsize <= tx.block_size() {
+        make_default_record(p, mut tx, blk, pos)?
+        pos += recsize
+    }
+}
+
+priv fn make_default_record(p: BTPage, mut tx: simpledb.tx.Transaction, blk: simpledb.file.BlockId, pos: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    let sch = p.layout.schema()
+    for fldname in sch.fields() {
+        let offset = p.layout.offset(fldname)?
+        if sch.field_type(fldname)? == simpledb.record.INTEGER {
+            tx.set_int(blk, pos + offset, 0, false)?
+        } else {
+            tx.set_string(blk, pos + offset, "", false)?
+        }
+    }
+}
+
+// Methods called only by BTreeDir
+
+/// The block number stored in a directory record.
+pub fn BTPage.get_child_num(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    get_int(p, mut tx, slot, "block")?
+}
+
+pub fn BTPage.insert_dir(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32, val: simpledb.query.Constant, blknum: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    insert(p, mut tx, slot)?
+    set_val(p, mut tx, slot, "dataval", val)?
+    set_int(p, mut tx, slot, "block", blknum)?
+}
+
+// Methods called only by BTreeLeaf
+
+/// The RID stored in a leaf record.
+pub fn BTPage.get_data_rid(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32) -> simpledb.record.RID needs { simpledb.System } fails { simpledb.DbError } {
+    let blknum = get_int(p, mut tx, slot, "block")?
+    let id = get_int(p, mut tx, slot, "id")?
+    simpledb.record.RID.new(blknum, id)
+}
+
+pub fn BTPage.insert_leaf(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32, val: simpledb.query.Constant, rid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
+    insert(p, mut tx, slot)?
+    set_val(p, mut tx, slot, "dataval", val)?
+    set_int(p, mut tx, slot, "block", rid.block_number())?
+    set_int(p, mut tx, slot, "id", rid.slot())?
+}
+
+/// Deletes the record in a slot by moving the later ones down.
+pub fn BTPage.delete(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    let i = slot + 1
+    while i < p.get_num_recs(mut tx)? {
+        copy_record(p, mut tx, i, i - 1)?
+        i += 1
+    }
+    let n = p.get_num_recs(mut tx)?
+    set_num_recs(p, mut tx, n - 1)?
+}
+
+pub fn BTPage.get_num_recs(p: BTPage, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    tx.get_int(p.currentblk, simpledb.file.INT_BYTES)?
+}
+
+// Private methods
+
+priv fn get_int(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let pos = fldpos(p, slot, fldname)?
+    tx.get_int(p.currentblk, pos)?
+}
+
+priv fn get_val(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32, fldname: str) -> simpledb.query.Constant needs { simpledb.System } fails { simpledb.DbError } {
+    let pos = fldpos(p, slot, fldname)?
+    if p.layout.schema().field_type(fldname)? == simpledb.record.INTEGER {
+        .Int(tx.get_int(p.currentblk, pos)?)
+    } else {
+        .Str(tx.get_string(p.currentblk, pos)?)
+    }
+}
+
+priv fn set_int(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32, fldname: str, val: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    let pos = fldpos(p, slot, fldname)?
+    tx.set_int(p.currentblk, pos, val, true)?
+}
+
+priv fn set_val(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32, fldname: str, val: simpledb.query.Constant) needs { simpledb.System } fails { simpledb.DbError } {
+    let pos = fldpos(p, slot, fldname)?
+    if p.layout.schema().field_type(fldname)? == simpledb.record.INTEGER {
+        tx.set_int(p.currentblk, pos, val.as_int()?, true)?
+    } else {
+        tx.set_string(p.currentblk, pos, val.as_string()?, true)?
+    }
+}
+
+priv fn set_num_recs(p: BTPage, mut tx: simpledb.tx.Transaction, n: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    tx.set_int(p.currentblk, simpledb.file.INT_BYTES, n, true)?
+}
+
+/// Makes room for a record at a slot by moving the later ones up.
+priv fn insert(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    let i = p.get_num_recs(mut tx)?
+    while i > slot {
+        copy_record(p, mut tx, i - 1, i)?
+        i -= 1
+    }
+    let n = p.get_num_recs(mut tx)?
+    set_num_recs(p, mut tx, n + 1)?
+}
+
+priv fn copy_record(p: BTPage, mut tx: simpledb.tx.Transaction, from: i32, to: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    for fldname in p.layout.schema().fields() {
+        let val = get_val(p, mut tx, from, fldname)?
+        set_val(p, mut tx, to, fldname, val)?
+    }
+}
+
+priv fn transfer_recs(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32, dest: BTPage) needs { simpledb.System } fails { simpledb.DbError } {
+    let destslot: i32 = 0
+    while slot < p.get_num_recs(mut tx)? {
+        insert(dest, mut tx, destslot)?
+        for fldname in p.layout.schema().fields() {
+            let val = get_val(p, mut tx, slot, fldname)?
+            set_val(dest, mut tx, destslot, fldname, val)?
+        }
+        p.delete(mut tx, slot)?
+        destslot += 1
+    }
+}
+
+priv fn fldpos(p: BTPage, slot: i32, fldname: str) -> i32 fails { simpledb.DbError } {
+    slotpos(p, slot) + p.layout.offset(fldname)?
+}
+
+priv fn slotpos(p: BTPage, slot: i32) -> i32 {
+    2 * simpledb.file.INT_BYTES + slot * p.layout.slot_size()
+}

@@ -1,0 +1,41 @@
+namespace simpledb.tx
+
+/// The buffers a transaction has pinned. The functions take the `BufferMgr` that Java's class
+/// keeps a reference to.
+pub struct BufferList {
+    priv buffers: Map<simpledb.file.BlockId, u64>
+    priv pins: Vec<simpledb.file.BlockId>
+}
+
+pub fn BufferList.new() -> BufferList {
+    BufferList { buffers: Map.new(), pins: [] }
+}
+
+/// The buffer pinned to the block. Fails if the transaction has not pinned the block.
+pub fn BufferList.get_buffer(bl: BufferList, blk: simpledb.file.BlockId) -> u64 fails { simpledb.DbError } {
+    bl.buffers.lookup(blk) ?? fail simpledb.DbError.null_pointer("$blk is not pinned")
+}
+
+/// Pins the block and remembers its buffer.
+pub fn BufferList.pin(mut bl: BufferList, bm: simpledb.buffer.BufferMgr, blk: simpledb.file.BlockId) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    let buff = bm.pin(blk)?
+    bl.buffers.insert(blk.clone(), buff)
+    bl.pins.push(blk.clone())
+}
+
+/// Unpins the block once.
+pub fn BufferList.unpin(mut bl: BufferList, bm: simpledb.buffer.BufferMgr, blk: simpledb.file.BlockId) fails { simpledb.DbError } {
+    let buff = bl.get_buffer(blk)?
+    bm.unpin(buff)
+    if bl.pins.find_index({ b => b == blk }) is .Some(i) { let _ = try bl.pins.remove(i) }
+    if !bl.pins.contains(blk) { let _ = bl.buffers.remove(blk) }
+}
+
+/// Unpins everything the transaction still has pinned.
+pub fn BufferList.unpin_all(mut bl: BufferList, bm: simpledb.buffer.BufferMgr) {
+    for blk in bl.pins {
+        if bl.buffers.lookup(blk) is .Some(buff) { bm.unpin(buff) }
+    }
+    bl.buffers.clear()
+    bl.pins.clear()
+}

@@ -1,0 +1,163 @@
+namespace simpledb.parse
+
+/// `java.io.StreamTokenizer`, as far as SimpleDB uses it: the default syntax table, with '.' made
+/// ordinary and words converted to lower case.
+///
+/// The rules come from the state machine in the JDK. In particular a '-' starts a number and may
+/// occur inside a word, '/' starts a comment up to the end of the line, `"` quotes like `'`, and a
+/// quoted string ends at the end of the line if nobody closes it.
+pub struct StreamTokenizer {
+    priv chars: Vec<std.text.Char>
+    priv pos: u64
+    priv underscore: bool
+    /// The type of the current token: one of the `TT_` constants, or the character itself. For a
+    /// quoted string it is the quote character.
+    ttype: i32
+    /// The text of a word or quoted string.
+    sval: str
+    /// The value of a number.
+    nval: f64
+}
+
+pub const TT_EOF: i32 = -1
+pub const TT_NUMBER: i32 = -2
+pub const TT_WORD: i32 = -3
+/// `ttype` before the first token.
+priv const TT_NOTHING: i32 = -4
+
+/// `underscore` says whether '_' is a word character.
+pub fn StreamTokenizer.new(s: str, underscore: bool) -> StreamTokenizer {
+    let chars: Vec<std.text.Char> = []
+    for c in s.chars() { chars.push(c) }
+    StreamTokenizer { chars, pos: 0, underscore, ttype: TT_NOTHING, sval: "", nval: 0.0 }
+}
+
+/// Reads the next token and returns its type.
+pub fn StreamTokenizer.next_token(mut t: StreamTokenizer) -> i32 {
+    t.sval = ""
+    t.ttype = scan(mut t)
+    t.ttype
+}
+
+priv fn scan(mut t: StreamTokenizer) -> i32 {
+    while true {
+        let c = peek(t)
+        if c < 0 { return TT_EOF }
+        if c <= ' ' {
+            t.pos += 1
+        } else if c == '/' {
+            while !ends_line(peek(t)) { t.pos += 1 }
+        } else {
+            break
+        }
+    }
+    let c = peek(t)
+    if c == '-' || is_digit(c) { return scan_number(mut t) }
+    if is_alpha(t, c) { return scan_word(mut t) }
+    if c == '\'' || c == '"' { return scan_quoted(mut t, c) }
+    t.pos += 1
+    c
+}
+
+priv fn scan_number(mut t: StreamTokenizer) -> i32 {
+    let neg = peek(t) == '-'
+    if neg {
+        t.pos += 1
+        let c = peek(t)
+        if c != '.' && !is_digit(c) { return '-' }
+    }
+    let v: f64 = 0.0
+    let decimals: i32 = 0
+    let seendot = false
+    while true {
+        let c = peek(t)
+        if c == '.' && !seendot {
+            seendot = true
+        } else if is_digit(c) {
+            v = v * 10.0 + (c - 48).to_f64()
+            if seendot { decimals += 1 }
+        } else {
+            break
+        }
+        t.pos += 1
+    }
+    let denom: f64 = 1.0
+    for _ in 0..decimals { denom = denom * 10.0 }
+    v = v / denom
+    t.nval = if neg { -v } else { v }
+    TT_NUMBER
+}
+
+priv fn scan_word(mut t: StreamTokenizer) -> i32 {
+    let word = ""
+    while is_alpha(t, peek(t)) || is_digit(peek(t)) || peek(t) == '-' {
+        word.push_char(t.chars[t.pos])
+        t.pos += 1
+    }
+    t.sval = std.text.lower(word)
+    TT_WORD
+}
+
+priv fn scan_quoted(mut t: StreamTokenizer, quote: i32) -> i32 {
+    t.pos += 1
+    let text = ""
+    while peek(t) != quote && !ends_line(peek(t)) {
+        let c = t.chars[t.pos]
+        t.pos += 1
+        text.push_char(if c == '\\' { scan_escape(mut t) } else { c })
+    }
+    // An unterminated string is accepted. The end of the line stays unread.
+    if peek(t) == quote { t.pos += 1 }
+    t.sval = text
+    quote
+}
+
+/// Reads what follows a backslash.
+priv fn scan_escape(mut t: StreamTokenizer) -> std.text.Char {
+    let first = peek(t)
+    // Java appends the end-of-file marker, converted to a char.
+    if first < 0 { return '\u{FFFF}' }
+    if is_octal(first) {
+        // Up to three digits, but only two if the first is above 3.
+        let limit: i32 = if first <= '3' { 3 } else { 2 }
+        let value: u32 = 0
+        for _ in 0..limit {
+            let d = peek(t)
+            if !is_octal(d) { break }
+            value = value * 8 + (d - 48).to_u32()
+            t.pos += 1
+        }
+        return std.text.Char(value)
+    }
+    let c = t.chars[t.pos]
+    t.pos += 1
+    match c {
+        'a' => '\u{7}'
+        'b' => '\u{8}'
+        'f' => '\u{C}'
+        'n' => '\n'
+        'r' => '\r'
+        't' => '\t'
+        'v' => '\u{B}'
+        _ => c
+    }
+}
+
+/// The next character, or -1 at the end.
+priv fn peek(t: StreamTokenizer) -> i32 {
+    if t.pos < t.chars.len() {
+        t.chars[t.pos].to_i32()
+    } else {
+        -1
+    }
+}
+
+priv fn is_digit(c: i32) -> bool { c >= '0' && c <= '9' }
+
+priv fn is_octal(c: i32) -> bool { c >= '0' && c <= '7' }
+
+priv fn is_alpha(t: StreamTokenizer, c: i32) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0xA0 || (t.underscore && c == '_')
+}
+
+priv fn ends_line(c: i32) -> bool { c < 0 || c == '\n' || c == '\r' }

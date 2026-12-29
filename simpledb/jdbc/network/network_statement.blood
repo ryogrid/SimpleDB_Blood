@@ -1,0 +1,21 @@
+namespace simpledb.jdbc.network
+
+/// The client side of a statement.
+@derive(Copy)
+pub struct NetworkStatement {}
+
+pub fn NetworkStatement.new() -> NetworkStatement { NetworkStatement {} }
+
+pub fn NetworkStatement.execute_query(_st: NetworkStatement, mut conn: NetworkConnection, qry: str) -> NetworkResultSet needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let m = Message.new(OP_EXECUTE_QUERY)
+    m.put_string(qry)
+    let reply = conn.request(m)?
+    NetworkResultSet.new(reply.get_int()?)
+}
+
+pub fn NetworkStatement.execute_update(_st: NetworkStatement, mut conn: NetworkConnection, cmd: str) -> i32 needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let m = Message.new(OP_EXECUTE_UPDATE)
+    m.put_string(cmd)
+    let reply = conn.request(m)?
+    reply.get_int()?
+}

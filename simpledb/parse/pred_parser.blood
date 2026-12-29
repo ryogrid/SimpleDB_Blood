@@ -1,0 +1,40 @@
+namespace simpledb.parse
+
+/// A parser that only decides whether its input is a predicate.
+pub struct PredParser {
+    priv lex: Lexer
+}
+
+pub fn PredParser.new(s: str) -> PredParser { PredParser { lex: Lexer.new(s) } }
+
+pub fn PredParser.field(mut p: PredParser) -> str fails { simpledb.DbError } { p.lex.eat_id()? }
+
+pub fn PredParser.constant(mut p: PredParser) fails { simpledb.DbError } {
+    if p.lex.match_string_constant() {
+        let _ = p.lex.eat_string_constant()?
+    } else {
+        let _ = p.lex.eat_int_constant()?
+    }
+}
+
+pub fn PredParser.expression(mut p: PredParser) fails { simpledb.DbError } {
+    if p.lex.match_id() {
+        let _ = p.field()?
+    } else {
+        p.constant()?
+    }
+}
+
+pub fn PredParser.term(mut p: PredParser) fails { simpledb.DbError } {
+    p.expression()?
+    p.lex.eat_delim('=')?
+    p.expression()?
+}
+
+pub fn PredParser.predicate(mut p: PredParser) fails { simpledb.DbError } {
+    p.term()?
+    while p.lex.match_keyword("and") {
+        p.lex.eat_keyword("and")?
+        p.term()?
+    }
+}

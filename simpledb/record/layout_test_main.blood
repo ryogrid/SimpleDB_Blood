@@ -1,0 +1,12 @@
+/// Prints the offsets of the fields in a record.
+namespace simpledb.record.layout_test
+
+pub fn main() needs { std.sys.Stdio } fails { simpledb.DbError } {
+    let sch = simpledb.record.Schema.new()
+    sch.add_int_field("A")
+    sch.add_string_field("B", 9)
+    let layout = simpledb.record.Layout.new(sch)?
+    for fldname in layout.schema().fields() {
+        simpledb.println("$fldname has offset ${layout.offset(fldname)?}")
+    }
+}

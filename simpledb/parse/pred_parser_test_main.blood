@@ -1,0 +1,18 @@
+/// Says for each line of input whether it is a predicate.
+namespace simpledb.parse.pred_parser_test
+
+pub fn main() needs { std.sys.Stdio } {
+    let sc = std.io.StdinLineReader.new(std.io.Options {})
+    simpledb.print("Enter an SQL predicate: ")
+    while next_line(mut sc) is .Some(s) {
+        let p = simpledb.parse.PredParser.new(s)
+        simpledb.println(if (try p.predicate()) is .Ok(_) { "yes" } else { "no" })
+        simpledb.print("Enter an SQL predicate: ")
+    }
+}
+
+/// The next line of the input, or `None` at its end or if it cannot be read.
+priv fn next_line(mut sc: std.io.StdinLineReader) -> Option<str> needs { std.sys.Stdio } {
+    let line: Option<Option<str>> = try sc.next_line()
+    line ?? .None
+}

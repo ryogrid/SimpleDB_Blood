@@ -1,0 +1,74 @@
+namespace simpledb.query
+
+/// A Boolean combination of terms. SimpleDB knows only `and`.
+pub struct Predicate {
+    priv terms: Vec<Term>
+}
+
+/// An empty predicate, which is always true.
+pub fn Predicate.new() -> Predicate { Predicate { terms: [] } }
+
+pub fn Predicate.from_term(move t: Term) -> Predicate { Predicate { terms: [move t] } }
+
+/// Makes this the conjunction of itself and `pred`.
+pub fn Predicate.conjoin_with(mut p: Predicate, pred: Predicate) {
+    p.terms.append_cloned(pred.terms)
+}
+
+/// Whether the predicate is true for the current record of the scan.
+pub fn Predicate.is_satisfied(p: Predicate, s: Scan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    for t in p.terms {
+        if !t.is_satisfied(s, mut tx)? { return false }
+    }
+    true
+}
+
+/// By how much selecting on the predicate reduces the number of records a query outputs.
+pub fn Predicate.reduction_factor(p: Predicate, plan: simpledb.plan.Plan) -> i32 fails { simpledb.DbError } {
+    let factor: i32 = 1
+    for t in p.terms { factor = std.i32.wrapping_mul(factor, t.reduction_factor(plan)?) }
+    factor
+}
+
+/// The part of the predicate that applies to the schema, if any.
+pub fn Predicate.select_sub_pred(p: Predicate, sch: simpledb.record.Schema) -> Option<Predicate> {
+    non_empty([t.clone() for t in p.terms if t.applies_to(sch)])
+}
+
+/// The part that applies to the union of the two schemas but to neither of them alone, if any.
+pub fn Predicate.join_sub_pred(p: Predicate, sch1: simpledb.record.Schema, sch2: simpledb.record.Schema) -> Option<Predicate> fails { simpledb.DbError } {
+    let newsch = simpledb.record.Schema.new()
+    newsch.add_all(sch1)?
+    newsch.add_all(sch2)?
+    non_empty([t.clone() for t in p.terms if !t.applies_to(sch1) && !t.applies_to(sch2) && t.applies_to(newsch)])
+}
+
+/// If there is a term "F=c" for the given field, returns c.
+pub fn Predicate.equates_with_constant(p: Predicate, fldname: str) -> Option<Constant> {
+    for t in p.terms {
+        if t.equates_with_constant(fldname) is .Some(c) { return .Some(c) }
+    }
+    .None
+}
+
+/// If there is a term "F1=F2" for the given field F1, returns F2.
+pub fn Predicate.equates_with_field(p: Predicate, fldname: str) -> Option<str> {
+    for t in p.terms {
+        if t.equates_with_field(fldname) is .Some(f) { return .Some(f) }
+    }
+    .None
+}
+
+priv fn non_empty(move terms: Vec<Term>) -> Option<Predicate> {
+    if terms.is_empty() { .None } else { .Some(Predicate { terms }) }
+}
+
+/// The terms joined by "and", or an empty string.
+impl Show for Predicate {
+    fn show(p: Self, mut s: str) {
+        for i in 0..p.terms.len() {
+            if i > 0 { s.push(" and ") }
+            s.push("${p.terms[i]}")
+        }
+    }
+}

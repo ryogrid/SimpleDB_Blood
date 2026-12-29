@@ -1,0 +1,106 @@
+namespace simpledb.index.btree
+
+/// A B-tree index. The leaves are in one file and the directory in another.
+pub struct BTreeIndex {
+    priv dir_layout: simpledb.record.Layout
+    priv leaf_layout: simpledb.record.Layout
+    priv leaftbl: str
+    /// The leaf that contains the current search key, if any.
+    priv leaf: Option<BTreeLeaf>
+    priv rootblk: simpledb.file.BlockId
+}
+
+/// Opens a B-tree index, and creates its files if they don't exist. As in Java, the first leaf then
+/// stays pinned until the transaction ends.
+pub fn BTreeIndex.new(mut tx: simpledb.tx.Transaction, idxname: str, leaf_layout: simpledb.record.Layout) -> BTreeIndex needs { simpledb.System } fails { simpledb.DbError } {
+    // deal with the leaves
+    let leaftbl = "${idxname}leaf"
+    if tx.size(leaftbl)? == 0 {
+        let blk = tx.append(leaftbl)?
+        let node = BTPage.new(mut tx, blk, leaf_layout)?
+        node.format(mut tx, blk, -1)?
+    }
+
+    // deal with the directory
+    let dirsch = simpledb.record.Schema.new()
+    dirsch.add("block", leaf_layout.schema())?
+    dirsch.add("dataval", leaf_layout.schema())?
+    let dirtbl = "${idxname}dir"
+    let dir_layout = simpledb.record.Layout.new(dirsch)?
+    let rootblk = simpledb.file.BlockId.new(dirtbl, 0)
+    if tx.size(dirtbl)? == 0 {
+        // create new root block
+        let _ = tx.append(dirtbl)?
+        let node = BTPage.new(mut tx, rootblk, dir_layout)?
+        node.format(mut tx, rootblk, 0)?
+        // insert initial directory entry
+        let minval: simpledb.query.Constant = if dirsch.field_type("dataval")? == simpledb.record.INTEGER {
+            .Int(std.i32.MIN)
+        } else {
+            .Str("")
+        }
+        node.insert_dir(mut tx, 0, minval, 0)?
+        node.close(mut tx)?
+    }
+    BTreeIndex { dir_layout, leaf_layout: leaf_layout.clone(), leaftbl, leaf: .None, rootblk }
+}
+
+/// Finds the leaf for the search key and goes before its first record with that key.
+pub fn BTreeIndex.before_first(mut bi: BTreeIndex, mut tx: simpledb.tx.Transaction, searchkey: simpledb.query.Constant) needs { simpledb.System } fails { simpledb.DbError } {
+    bi.close(mut tx)?
+    let root = BTreeDir.new(mut tx, bi.rootblk, bi.dir_layout)?
+    let blknum = root.search(mut tx, searchkey)?
+    root.close(mut tx)?
+    let leafblk = simpledb.file.BlockId.new(bi.leaftbl, blknum)
+    bi.leaf = .Some(BTreeLeaf.new(mut tx, leafblk, bi.leaf_layout, searchkey)?)
+}
+
+pub fn BTreeIndex.next(mut bi: BTreeIndex, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    let leaf = take_leaf(mut bi)?
+    defer { bi.leaf = .Some(move leaf) }
+    leaf.next(mut tx)?
+}
+
+pub fn BTreeIndex.get_data_rid(bi: BTreeIndex, mut tx: simpledb.tx.Transaction) -> simpledb.record.RID needs { simpledb.System } fails { simpledb.DbError } {
+    if bi.leaf is .Some(leaf) { return leaf.get_data_rid(mut tx)? }
+    fail not_open()
+}
+
+/// Inserts a record into the leaf. If the leaf splits, inserts an entry for the new block into the
+/// directory. If the root splits, adds a level.
+pub fn BTreeIndex.insert(mut bi: BTreeIndex, mut tx: simpledb.tx.Transaction, dataval: simpledb.query.Constant, datarid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
+    bi.before_first(mut tx, dataval)?
+    let leaf = take_leaf(mut bi)?
+    let e = leaf.insert(mut tx, datarid)?
+    leaf.close(mut tx)?
+    if e is .Some(entry) {
+        let root = BTreeDir.new(mut tx, bi.rootblk, bi.dir_layout)?
+        if root.insert(mut tx, entry)? is .Some(e2) { root.make_new_root(mut tx, e2)? }
+        root.close(mut tx)?
+    }
+}
+
+/// Deletes the record from its leaf. As in Java, blocks are never merged.
+pub fn BTreeIndex.delete(mut bi: BTreeIndex, mut tx: simpledb.tx.Transaction, dataval: simpledb.query.Constant, datarid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
+    bi.before_first(mut tx, dataval)?
+    let leaf = take_leaf(mut bi)?
+    leaf.delete(mut tx, datarid)?
+    leaf.close(mut tx)?
+}
+
+pub fn BTreeIndex.close(mut bi: BTreeIndex, mut tx: simpledb.tx.Transaction) fails { simpledb.DbError } {
+    if std.mem.replace(mut bi.leaf, .None) is .Some(leaf) { leaf.close(mut tx)? }
+}
+
+/// The estimated cost of a search: the height of a tree with this many blocks of index records and
+/// this many records per block. Computed like in Java, where a logarithm of 0 is no error.
+pub fn BTreeIndex.search_cost(numblocks: i32, rpb: i32) -> i32 {
+    let height = std.f64.ln(numblocks.to_f64()) / std.f64.ln(rpb.to_f64())
+    std.i32.wrapping_add(1, height.to_i32())
+}
+
+priv fn take_leaf(mut bi: BTreeIndex) -> BTreeLeaf fails { simpledb.DbError } {
+    std.mem.replace(mut bi.leaf, .None) ?? fail not_open()
+}
+
+priv fn not_open() -> simpledb.DbError { simpledb.DbError.null_pointer("the index has no current leaf") }

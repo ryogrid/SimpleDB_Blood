@@ -1,0 +1,42 @@
+namespace simpledb.index.planner
+
+/// The plan of an indexed join. The right plan must be a table plan.
+pub struct IndexJoinPlan {
+    priv p1: simpledb.plan.Plan
+    priv p2: simpledb.plan.Plan
+    priv ii: simpledb.metadata.IndexInfo
+    priv joinfield: str
+    priv sch: simpledb.record.Schema
+}
+
+/// `ii` is the index of the right table, and `joinfield` the field of the left plan to look up.
+pub fn IndexJoinPlan.new(move p1: simpledb.plan.Plan, move p2: simpledb.plan.Plan, ii: simpledb.metadata.IndexInfo, joinfield: str) -> IndexJoinPlan fails { simpledb.DbError } {
+    let sch = simpledb.record.Schema.new()
+    sch.add_all(p1.schema())?
+    sch.add_all(p2.schema())?
+    IndexJoinPlan { p1, p2, ii: ii.clone(), joinfield: joinfield.clone(), sch }
+}
+
+/// Fails if the right plan is not a table plan.
+pub fn IndexJoinPlan.open(ijp: IndexJoinPlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    let s = ijp.p1.open(mut tx)?
+    let ts = ijp.p2.open(mut tx)?.into_table_scan()?
+    let idx = ijp.ii.open(mut tx)?
+    .IndexJoin(Box.new(simpledb.index.query.IndexJoinScan.new(move s, move idx, ijp.joinfield, move ts, mut tx)?))
+}
+
+/// B(p1) + R(p1) * B(index) + R(join)
+pub fn IndexJoinPlan.blocks_accessed(ijp: IndexJoinPlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } {
+    let lookups = std.i32.wrapping_mul(ijp.p1.records_output()?, ijp.ii.blocks_accessed(tx)?)
+    std.i32.wrapping_add(std.i32.wrapping_add(ijp.p1.blocks_accessed(tx)?, lookups), ijp.records_output()?)
+}
+
+pub fn IndexJoinPlan.records_output(ijp: IndexJoinPlan) -> i32 fails { simpledb.DbError } {
+    std.i32.wrapping_mul(ijp.p1.records_output()?, ijp.ii.records_output())
+}
+
+pub fn IndexJoinPlan.distinct_values(ijp: IndexJoinPlan, fldname: str) -> i32 fails { simpledb.DbError } {
+    if ijp.p1.schema().has_field(fldname) { ijp.p1.distinct_values(fldname)? } else { ijp.p2.distinct_values(fldname)? }
+}
+
+pub fn IndexJoinPlan.schema(ijp: IndexJoinPlan) -> simpledb.record.Schema { ijp.sch.clone() }

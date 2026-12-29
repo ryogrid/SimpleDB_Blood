@@ -1,0 +1,98 @@
+/// The database server.
+///
+/// Arguments: the name of the database directory (default `studentdb`), and the IP address to listen
+/// on (default 127.0.0.1). There is no authentication, so only listen on an address that everybody
+/// who can reach it may use.
+namespace simpledb.server.start_server
+
+/// Each connection occupies a thread of the task pool, and the pool has a limit of its own, beyond
+/// which a new client would wait without a word.
+priv const MAX_CONNECTIONS: u64 = 200
+
+bundle Services = { simpledb.System, std.sys.Net }
+
+/// A new connection on its way to the task that serves it.
+priv linear struct Client {
+    sock: std.os.Fd
+    db: simpledb.server.SimpleDB
+}
+
+pub fn main() needs { Services, std.sys.Env } fails { simpledb.DbError } {
+    // configure and initialize the database
+    let dirname = std.sys.Env.arg(0) ?? "studentdb"
+    let address = std.sys.Env.arg(1) ?? "127.0.0.1"
+    let ip = std.sys.IpAddr.parse(address) catch { _ => fail simpledb.DbError.runtime("not an IP address: $address") }
+    let db = simpledb.server.SimpleDB.new(dirname)?
+    defer simpledb.server.SimpleDB.close(move db)
+
+    provide { std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.from_ip(ip, simpledb.jdbc.network.PORT), std.sys.ListenOptions {}) catch {
+            e => fail simpledb.jdbc.network.connection_error("$e")
+        }
+        defer std.sys.Net.close_quiet(move listener)
+        simpledb.println("database server ready")
+        accept_clients(listener, db)
+    }
+}
+
+/// Serves every client in a task of its own.
+priv fn accept_clients(listener: std.os.Fd, db: simpledb.server.SimpleDB) needs { Services, std.tasks.Tasks } {
+    let arrivals = std.sync.Channel.new<Client>(0)
+    defer std.sync.Channel.close_drain(move arrivals) { move c => c.close() }
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        defer Vec.drain_with(move tasks) { move t => std.tasks.Task.join_ok(move t) }
+        while true {
+            let sock = std.sys.Net.accept(listener) catch {
+                e => {
+                    std.sys.Stdio.eprintln("accept failed: $e")
+                    let _ = try std.tasks.sleep(std.time.millis(100))
+                    continue
+                }
+            }
+            tasks = join_finished(move tasks)
+            if tasks.len_linear() >= MAX_CONNECTIONS {
+                simpledb.jdbc.network.RemoteDriverImpl.refuse(sock, "too many connections")
+                std.sys.Net.close_quiet(move sock)
+                continue
+            }
+            // A task cannot capture a linear value, so the client goes through a channel.
+            let t: std.tasks.Task<(), std.tasks.NoError> = fork {
+                if (try arrivals.recv()) is .Ok(client) { client.serve_and_close() }
+            }
+            tasks.push_linear(move t)
+            match move arrivals.send(Client { sock: move sock, db: db.share() }) {
+                .Ok(_) => ()
+                .Err(.Closed(back)) | .Err(.Full(back)) => back.close()
+            }
+        }
+    }
+}
+
+priv fn Client.serve_and_close(move c: Client) needs { Services } {
+    let done = try {
+        let rconn = simpledb.jdbc.network.RemoteDriverImpl.connect(c.sock, c.db)?
+        rconn.serve(c.sock)?
+    }
+    if done is .Err(e) { std.sys.Stdio.eprintln("connection lost: ${e.to_text()}") }
+    c.close()
+}
+
+priv fn Client.close(move c: Client) needs { std.sys.Fs, std.sys.Net } {
+    let Client { sock, db } = move c
+    std.sys.Net.close_quiet(move sock)
+    db.close()
+}
+
+/// Joins the tasks that have finished, and returns the others.
+priv fn join_finished(move tasks: Vec<std.tasks.Task<(), std.tasks.NoError>>) -> Vec<std.tasks.Task<(), std.tasks.NoError>> needs { std.tasks.Tasks } {
+    let running = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+    while !tasks.is_empty_linear() {
+        match move (try tasks.pop_linear()) {
+            .Ok(t) => if t.is_finished() { std.tasks.Task.join_ok(move t) } else { running.push_linear(move t) }
+            .Err(_) => break
+        }
+    }
+    Vec.drain_with(move tasks) { move t => std.tasks.Task.join_ok(move t) }
+    running
+}

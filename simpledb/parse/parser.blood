@@ -1,0 +1,190 @@
+namespace simpledb.parse
+
+/// The SimpleDB parser.
+///
+/// Lists and predicates are parsed by loops where Java recurses, so a long statement cannot
+/// overflow the stack.
+pub struct Parser {
+    priv lex: Lexer
+}
+
+pub fn Parser.new(s: str) -> Parser { Parser { lex: Lexer.new(s) } }
+
+// Methods for parsing predicates, terms, expressions, constants, and fields
+
+pub fn Parser.field(mut p: Parser) -> str fails { simpledb.DbError } { p.lex.eat_id()? }
+
+pub fn Parser.constant(mut p: Parser) -> simpledb.query.Constant fails { simpledb.DbError } {
+    if p.lex.match_string_constant() {
+        .Str(p.lex.eat_string_constant()?)
+    } else {
+        .Int(p.lex.eat_int_constant()?)
+    }
+}
+
+pub fn Parser.expression(mut p: Parser) -> simpledb.query.Expression fails { simpledb.DbError } {
+    if p.lex.match_id() { .Field(p.field()?) } else { .Val(p.constant()?) }
+}
+
+pub fn Parser.term(mut p: Parser) -> simpledb.query.Term fails { simpledb.DbError } {
+    let lhs = p.expression()?
+    p.lex.eat_delim('=')?
+    let rhs = p.expression()?
+    simpledb.query.Term.new(move lhs, move rhs)
+}
+
+pub fn Parser.predicate(mut p: Parser) -> simpledb.query.Predicate fails { simpledb.DbError } {
+    let pred = simpledb.query.Predicate.from_term(p.term()?)
+    while p.lex.match_keyword("and") {
+        p.lex.eat_keyword("and")?
+        pred.conjoin_with(simpledb.query.Predicate.from_term(p.term()?))
+    }
+    pred
+}
+
+// Methods for parsing queries
+
+pub fn Parser.query(mut p: Parser) -> QueryData fails { simpledb.DbError } {
+    p.lex.eat_keyword("select")?
+    let fields = id_list(mut p)?
+    p.lex.eat_keyword("from")?
+    let tables = id_list(mut p)?
+    let pred = where_clause(mut p)?
+    QueryData.new(move fields, move tables, move pred)
+}
+
+/// `selectList`, `tableList` and `fieldList` in Java.
+priv fn id_list(mut p: Parser) -> Vec<str> fails { simpledb.DbError } {
+    let l = [p.lex.eat_id()?]
+    while p.lex.match_delim(',') {
+        p.lex.eat_delim(',')?
+        l.push(p.lex.eat_id()?)
+    }
+    l
+}
+
+priv fn where_clause(mut p: Parser) -> simpledb.query.Predicate fails { simpledb.DbError } {
+    if !p.lex.match_keyword("where") { return simpledb.query.Predicate.new() }
+    p.lex.eat_keyword("where")?
+    p.predicate()?
+}
+
+// Methods for parsing the various update commands
+
+pub fn Parser.update_cmd(mut p: Parser) -> UpdateCmd fails { simpledb.DbError } {
+    if p.lex.match_keyword("insert") {
+        .Insert(p.insert()?)
+    } else if p.lex.match_keyword("delete") {
+        .Delete(p.delete()?)
+    } else if p.lex.match_keyword("update") {
+        .Modify(p.modify()?)
+    } else {
+        create(mut p)?
+    }
+}
+
+priv fn create(mut p: Parser) -> UpdateCmd fails { simpledb.DbError } {
+    p.lex.eat_keyword("create")?
+    if p.lex.match_keyword("table") {
+        .CreateTable(p.create_table()?)
+    } else if p.lex.match_keyword("view") {
+        .CreateView(p.create_view()?)
+    } else {
+        .CreateIndex(p.create_index()?)
+    }
+}
+
+pub fn Parser.delete(mut p: Parser) -> DeleteData fails { simpledb.DbError } {
+    p.lex.eat_keyword("delete")?
+    p.lex.eat_keyword("from")?
+    let tblname = p.lex.eat_id()?
+    let pred = where_clause(mut p)?
+    DeleteData.new(move tblname, move pred)
+}
+
+pub fn Parser.insert(mut p: Parser) -> InsertData fails { simpledb.DbError } {
+    p.lex.eat_keyword("insert")?
+    p.lex.eat_keyword("into")?
+    let tblname = p.lex.eat_id()?
+    p.lex.eat_delim('(')?
+    let flds = id_list(mut p)?
+    p.lex.eat_delim(')')?
+    p.lex.eat_keyword("values")?
+    p.lex.eat_delim('(')?
+    let vals = const_list(mut p)?
+    p.lex.eat_delim(')')?
+    InsertData.new(move tblname, move flds, move vals)
+}
+
+priv fn const_list(mut p: Parser) -> Vec<simpledb.query.Constant> fails { simpledb.DbError } {
+    let l = [p.constant()?]
+    while p.lex.match_delim(',') {
+        p.lex.eat_delim(',')?
+        l.push(p.constant()?)
+    }
+    l
+}
+
+pub fn Parser.modify(mut p: Parser) -> ModifyData fails { simpledb.DbError } {
+    p.lex.eat_keyword("update")?
+    let tblname = p.lex.eat_id()?
+    p.lex.eat_keyword("set")?
+    let fldname = p.field()?
+    p.lex.eat_delim('=')?
+    let newval = p.expression()?
+    let pred = where_clause(mut p)?
+    ModifyData.new(move tblname, move fldname, move newval, move pred)
+}
+
+pub fn Parser.create_table(mut p: Parser) -> CreateTableData fails { simpledb.DbError } {
+    p.lex.eat_keyword("table")?
+    let tblname = p.lex.eat_id()?
+    p.lex.eat_delim('(')?
+    let sch = field_defs(mut p)?
+    p.lex.eat_delim(')')?
+    CreateTableData.new(move tblname, move sch)
+}
+
+priv fn field_defs(mut p: Parser) -> simpledb.record.Schema fails { simpledb.DbError } {
+    let schema = simpledb.record.Schema.new()
+    field_def(mut p, mut schema)?
+    while p.lex.match_delim(',') {
+        p.lex.eat_delim(',')?
+        field_def(mut p, mut schema)?
+    }
+    schema
+}
+
+/// `fieldDef` and `fieldType` in Java.
+priv fn field_def(mut p: Parser, mut schema: simpledb.record.Schema) fails { simpledb.DbError } {
+    let fldname = p.field()?
+    if p.lex.match_keyword("int") {
+        p.lex.eat_keyword("int")?
+        schema.add_int_field(fldname)
+    } else {
+        p.lex.eat_keyword("varchar")?
+        p.lex.eat_delim('(')?
+        let str_len = p.lex.eat_int_constant()?
+        p.lex.eat_delim(')')?
+        schema.add_string_field(fldname, str_len)
+    }
+}
+
+pub fn Parser.create_view(mut p: Parser) -> CreateViewData fails { simpledb.DbError } {
+    p.lex.eat_keyword("view")?
+    let viewname = p.lex.eat_id()?
+    p.lex.eat_keyword("as")?
+    let qd = p.query()?
+    CreateViewData.new(move viewname, move qd)
+}
+
+pub fn Parser.create_index(mut p: Parser) -> CreateIndexData fails { simpledb.DbError } {
+    p.lex.eat_keyword("index")?
+    let idxname = p.lex.eat_id()?
+    p.lex.eat_keyword("on")?
+    let tblname = p.lex.eat_id()?
+    p.lex.eat_delim('(')?
+    let fldname = p.field()?
+    p.lex.eat_delim(')')?
+    CreateIndexData.new(move idxname, move tblname, move fldname)
+}

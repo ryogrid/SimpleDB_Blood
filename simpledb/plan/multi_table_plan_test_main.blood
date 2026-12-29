@@ -1,0 +1,42 @@
+/// Estimates the cost of the steps of a join in the database `studentdb`.
+namespace simpledb.plan.multi_table_plan_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("studentdb")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let mdm = db.md_mgr()?
+    let tx = db.new_tx()?
+    // Like the original, this program does not end its transaction.
+    defer simpledb.tx.Transaction.abandon(move tx)
+
+    //the STUDENT node
+    let p1: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "student", mdm)?))
+    //the DEPT node
+    let p2: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "dept", mdm)?))
+    //the Product node for student x dept
+    let p3: simpledb.plan.Plan = .Product(Box.new(simpledb.plan.ProductPlan.new(p1.clone(), p2.clone())?))
+    // the Select node for "majorid = did"
+    let t = simpledb.query.Term.new(.Field("majorid"), .Field("did"))
+    let pred = simpledb.query.Predicate.from_term(move t)
+    let p4: simpledb.plan.Plan = .Select(Box.new(simpledb.plan.SelectPlan.new(p3.clone(), pred)))
+
+    // Look at R(p) and B(p) for each plan p.
+    print_stats(1, p1, tx)?
+    print_stats(2, p2, tx)?
+    print_stats(3, p3, tx)?
+    print_stats(4, p4, tx)?
+
+    // Change p3 to be p4 to see the select scan in action.
+    let s = p3.open(mut tx)?
+    while s.next(mut tx)? {
+        simpledb.println("${s.get_string(mut tx, "sname")?} ${s.get_string(mut tx, "dname")?}")
+    }
+    s.close(mut tx)?
+}
+
+priv fn print_stats(n: i32, p: simpledb.plan.Plan, tx: simpledb.tx.Transaction) needs { std.sys.Stdio } fails { simpledb.DbError } {
+    simpledb.println("Here are the stats for plan p$n")
+    simpledb.println("\tR(p$n): ${p.records_output()?}")
+    simpledb.println("\tB(p$n): ${p.blocks_accessed(tx)?}")
+    simpledb.println("")
+}

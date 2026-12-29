@@ -1,0 +1,101 @@
+namespace simpledb.index
+
+/// A way to find records by the value of one field. Java has an interface; here the enum lists its
+/// implementations.
+pub enum Index {
+    Hash(Box<simpledb.index.hash.HashIndex>)
+    BTree(Box<simpledb.index.btree.BTreeIndex>)
+}
+
+/// Which implementation new `Index` values use. All indexes of a database must have the same kind,
+/// because the catalog does not record it.
+@derive(Copy, Eq, Show)
+pub enum IndexKind { Hash, BTree }
+
+/// Goes before the first index record with this search key.
+pub fn Index.before_first(mut idx: Index, mut tx: simpledb.tx.Transaction, searchkey: simpledb.query.Constant) needs { simpledb.System } fails { simpledb.DbError } {
+    match move idx {
+        .Hash(x) => {
+            defer { idx = .Hash(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx, searchkey)?
+        }
+        .BTree(x) => {
+            defer { idx = .BTree(move x) }
+            let m = x.view_of_mut()
+            m[0].before_first(mut tx, searchkey)?
+        }
+    }
+}
+
+/// Moves to the next index record with the search key. Returns `false` if there is none.
+pub fn Index.next(mut idx: Index, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    match move idx {
+        .Hash(x) => {
+            defer { idx = .Hash(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+        .BTree(x) => {
+            defer { idx = .BTree(move x) }
+            let m = x.view_of_mut()
+            m[0].next(mut tx)?
+        }
+    }
+}
+
+/// The RID of the data record that the current index record points to.
+pub fn Index.get_data_rid(idx: Index, mut tx: simpledb.tx.Transaction) -> simpledb.record.RID needs { simpledb.System } fails { simpledb.DbError } {
+    match idx {
+        .Hash(x) => x.view().get_data_rid(mut tx)?
+        .BTree(x) => x.view().get_data_rid(mut tx)?
+    }
+}
+
+/// Inserts an index record.
+pub fn Index.insert(mut idx: Index, mut tx: simpledb.tx.Transaction, dataval: simpledb.query.Constant, datarid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
+    match move idx {
+        .Hash(x) => {
+            defer { idx = .Hash(move x) }
+            let m = x.view_of_mut()
+            m[0].insert(mut tx, dataval, datarid)?
+        }
+        .BTree(x) => {
+            defer { idx = .BTree(move x) }
+            let m = x.view_of_mut()
+            m[0].insert(mut tx, dataval, datarid)?
+        }
+    }
+}
+
+/// Deletes the index record with this value and RID.
+pub fn Index.delete(mut idx: Index, mut tx: simpledb.tx.Transaction, dataval: simpledb.query.Constant, datarid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
+    match move idx {
+        .Hash(x) => {
+            defer { idx = .Hash(move x) }
+            let m = x.view_of_mut()
+            m[0].delete(mut tx, dataval, datarid)?
+        }
+        .BTree(x) => {
+            defer { idx = .BTree(move x) }
+            let m = x.view_of_mut()
+            m[0].delete(mut tx, dataval, datarid)?
+        }
+    }
+}
+
+/// Closes the index.
+pub fn Index.close(mut idx: Index, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    match move idx {
+        .Hash(x) => {
+            defer { idx = .Hash(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+        .BTree(x) => {
+            defer { idx = .BTree(move x) }
+            let m = x.view_of_mut()
+            m[0].close(mut tx)?
+        }
+    }
+}

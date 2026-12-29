@@ -1,0 +1,33 @@
+/// Uses an index by hand to find the students with major 20 in the database `studentdb`, which must
+/// have an index on `student(majorid)`.
+namespace simpledb.index.index_retrieval_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("studentdb")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let mdm = db.md_mgr()?
+
+    // Open a scan on the data table.
+    let studentplan: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "student", mdm)?))
+    let studentscan = studentplan.open(mut tx)?
+
+    // Open the index on MajorId.
+    let ii = mdm.get_index_info("student", mut tx)?.lookup_str("majorid") ?? fail simpledb.DbError.null_pointer("student has no index on majorid")
+    let idx = ii.open(mut tx)?
+
+    // Retrieve all index records having a dataval of 20.
+    idx.before_first(mut tx, .Int(20))?
+    while idx.next(mut tx)? {
+        // Use the datarid to go to the corresponding STUDENT record.
+        let datarid = idx.get_data_rid(mut tx)?
+        studentscan.move_to_rid(mut tx, datarid)?
+        simpledb.println(studentscan.get_string(mut tx, "sname")?)
+    }
+
+    // Close the index and the data table.
+    idx.close(mut tx)?
+    studentscan.close(mut tx)?
+    tx.commit()?
+}

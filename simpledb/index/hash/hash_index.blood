@@ -1,0 +1,81 @@
+namespace simpledb.index.hash
+
+/// A static hash index. It has a fixed number of buckets, and each bucket is a table of index
+/// records.
+pub struct HashIndex {
+    priv idxname: str
+    priv layout: simpledb.record.Layout
+    priv searchkey: Option<simpledb.query.Constant>
+    /// The scan of the current bucket, if any.
+    priv ts: Option<simpledb.record.TableScan>
+}
+
+pub const NUM_BUCKETS: i32 = 100
+
+/// Opens a hash index. `layout` is the layout of the index records.
+pub fn HashIndex.new(idxname: str, layout: simpledb.record.Layout) -> HashIndex {
+    HashIndex { idxname: idxname.clone(), layout: layout.clone(), searchkey: .None, ts: .None }
+}
+
+/// Opens a scan on the bucket of the search key, after closing that of the previous one.
+///
+/// The bucket number can be negative, because Java's hash codes can.
+pub fn HashIndex.before_first(mut hi: HashIndex, mut tx: simpledb.tx.Transaction, searchkey: simpledb.query.Constant) needs { simpledb.System } fails { simpledb.DbError } {
+    hi.close(mut tx)?
+    hi.searchkey = .Some(searchkey.clone())
+    let bucket = searchkey.hash_code() % NUM_BUCKETS
+    hi.ts = .Some(simpledb.record.TableScan.new(mut tx, "${hi.idxname}$bucket", hi.layout)?)
+}
+
+/// Moves to the next record of the bucket that has the search key.
+pub fn HashIndex.next(mut hi: HashIndex, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    let ts = take_scan(mut hi)?
+    defer { hi.ts = .Some(move ts) }
+    while ts.next(mut tx)? {
+        if hi.searchkey is .Some(key) && ts.get_val(mut tx, "dataval")? == key { return true }
+    }
+    false
+}
+
+pub fn HashIndex.get_data_rid(hi: HashIndex, mut tx: simpledb.tx.Transaction) -> simpledb.record.RID needs { simpledb.System } fails { simpledb.DbError } {
+    if hi.ts is .Some(ts) {
+        let blknum = ts.get_int(mut tx, "block")?
+        let id = ts.get_int(mut tx, "id")?
+        return simpledb.record.RID.new(blknum, id)
+    }
+    fail not_open()
+}
+
+pub fn HashIndex.insert(mut hi: HashIndex, mut tx: simpledb.tx.Transaction, val: simpledb.query.Constant, rid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
+    hi.before_first(mut tx, val)?
+    let ts = take_scan(mut hi)?
+    defer { hi.ts = .Some(move ts) }
+    ts.insert(mut tx)?
+    ts.set_int(mut tx, "block", rid.block_number())?
+    ts.set_int(mut tx, "id", rid.slot())?
+    ts.set_val(mut tx, "dataval", val)?
+}
+
+pub fn HashIndex.delete(mut hi: HashIndex, mut tx: simpledb.tx.Transaction, val: simpledb.query.Constant, rid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
+    hi.before_first(mut tx, val)?
+    while hi.next(mut tx)? {
+        if hi.get_data_rid(mut tx)? == rid {
+            if hi.ts is .Some(ts) { ts.delete(mut tx)? }
+            return
+        }
+    }
+}
+
+pub fn HashIndex.close(mut hi: HashIndex, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    if std.mem.replace(mut hi.ts, .None) is .Some(ts) { ts.close(mut tx)? }
+}
+
+/// The cost of searching an index with this many blocks, assuming that all buckets are about the
+/// same size. The number of records per block is not used.
+pub fn HashIndex.search_cost(numblocks: i32, _rpb: i32) -> i32 { numblocks / NUM_BUCKETS }
+
+priv fn take_scan(mut hi: HashIndex) -> simpledb.record.TableScan fails { simpledb.DbError } {
+    std.mem.replace(mut hi.ts, .None) ?? fail not_open()
+}
+
+priv fn not_open() -> simpledb.DbError { simpledb.DbError.null_pointer("the index has no current bucket") }

@@ -1,0 +1,10 @@
+namespace simpledb.plan
+
+/// The simplest, most naive query planner possible: the product of the tables in the order in which
+/// the query lists them, then a selection, then a projection.
+@derive(Copy)
+pub struct BasicQueryPlanner {}
+
+pub fn BasicQueryPlanner.create_plan(data: simpledb.parse.QueryData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> Plan needs { simpledb.System } fails { simpledb.DbError } {
+    plan_nested(data, false, 0, mdm, mut tx)?
+}

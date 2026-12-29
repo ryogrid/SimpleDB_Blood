@@ -1,0 +1,47 @@
+namespace simpledb.index.query
+
+/// The indexed select operation: moves through the index records that have the constant as search
+/// key, and for each to the data record.
+pub struct IndexSelectScan {
+    priv ts: simpledb.record.TableScan
+    priv idx: simpledb.index.Index
+    priv val: simpledb.query.Constant
+}
+
+pub fn IndexSelectScan.new(move ts: simpledb.record.TableScan, move idx: simpledb.index.Index, val: simpledb.query.Constant, mut tx: simpledb.tx.Transaction) -> IndexSelectScan needs { simpledb.System } fails { simpledb.DbError } {
+    let s = IndexSelectScan { ts, idx, val: val.clone() }
+    s.before_first(mut tx)?
+    s
+}
+
+pub fn IndexSelectScan.before_first(mut s: IndexSelectScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    s.idx.before_first(mut tx, s.val)?
+}
+
+pub fn IndexSelectScan.next(mut s: IndexSelectScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    let ok = s.idx.next(mut tx)?
+    if ok {
+        let rid = s.idx.get_data_rid(mut tx)?
+        s.ts.move_to_rid(mut tx, rid)?
+    }
+    ok
+}
+
+pub fn IndexSelectScan.get_int(s: IndexSelectScan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    s.ts.get_int(mut tx, fldname)?
+}
+
+pub fn IndexSelectScan.get_string(s: IndexSelectScan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    s.ts.get_string(mut tx, fldname)?
+}
+
+pub fn IndexSelectScan.get_val(s: IndexSelectScan, mut tx: simpledb.tx.Transaction, fldname: str) -> simpledb.query.Constant needs { simpledb.System } fails { simpledb.DbError } {
+    s.ts.get_val(mut tx, fldname)?
+}
+
+pub fn IndexSelectScan.has_field(s: IndexSelectScan, fldname: str) -> bool { s.ts.has_field(fldname) }
+
+pub fn IndexSelectScan.close(mut s: IndexSelectScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    s.idx.close(mut tx)?
+    s.ts.close(mut tx)?
+}

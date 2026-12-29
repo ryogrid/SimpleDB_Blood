@@ -1,0 +1,53 @@
+namespace simpledb.plan
+
+/// Executes update statements. Java has an interface; here the enum lists its implementations. They
+/// have no state, so it is also the option that selects one.
+@derive(Copy, Eq, Show)
+pub enum UpdatePlanner {
+    Basic
+    Index
+}
+
+/// Executes an insert statement and returns the number of affected records, as do the other functions.
+pub fn UpdatePlanner.execute_insert(up: UpdatePlanner, data: simpledb.parse.InsertData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    match up {
+        .Basic => BasicUpdatePlanner.execute_insert(data, mdm, mut tx)?
+        .Index => simpledb.index.planner.IndexUpdatePlanner.execute_insert(data, mdm, mut tx)?
+    }
+}
+
+pub fn UpdatePlanner.execute_delete(up: UpdatePlanner, data: simpledb.parse.DeleteData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    match up {
+        .Basic => BasicUpdatePlanner.execute_delete(data, mdm, mut tx)?
+        .Index => simpledb.index.planner.IndexUpdatePlanner.execute_delete(data, mdm, mut tx)?
+    }
+}
+
+/// Executes an SQL *update* statement.
+pub fn UpdatePlanner.execute_modify(up: UpdatePlanner, data: simpledb.parse.ModifyData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    match up {
+        .Basic => BasicUpdatePlanner.execute_modify(data, mdm, mut tx)?
+        .Index => simpledb.index.planner.IndexUpdatePlanner.execute_modify(data, mdm, mut tx)?
+    }
+}
+
+pub fn UpdatePlanner.execute_create_table(up: UpdatePlanner, data: simpledb.parse.CreateTableData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    match up {
+        .Basic => BasicUpdatePlanner.execute_create_table(data, mdm, mut tx)?
+        .Index => simpledb.index.planner.IndexUpdatePlanner.execute_create_table(data, mdm, mut tx)?
+    }
+}
+
+pub fn UpdatePlanner.execute_create_view(up: UpdatePlanner, data: simpledb.parse.CreateViewData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    match up {
+        .Basic => BasicUpdatePlanner.execute_create_view(data, mdm, mut tx)?
+        .Index => simpledb.index.planner.IndexUpdatePlanner.execute_create_view(data, mdm, mut tx)?
+    }
+}
+
+pub fn UpdatePlanner.execute_create_index(up: UpdatePlanner, data: simpledb.parse.CreateIndexData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    match up {
+        .Basic => BasicUpdatePlanner.execute_create_index(data, mdm, mut tx)?
+        .Index => simpledb.index.planner.IndexUpdatePlanner.execute_create_index(data, mdm, mut tx)?
+    }
+}

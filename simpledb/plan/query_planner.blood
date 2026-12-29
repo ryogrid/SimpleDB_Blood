@@ -1,0 +1,58 @@
+namespace simpledb.plan
+
+/// Creates plans for queries. Java has an interface; here the enum lists its implementations. They
+/// have no state, so it is also the option that selects one.
+@derive(Copy, Eq, Show)
+pub enum QueryPlanner {
+    Basic
+    Better
+    Heuristic
+}
+
+pub fn QueryPlanner.create_plan(qp: QueryPlanner, data: simpledb.parse.QueryData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> Plan needs { simpledb.System } fails { simpledb.DbError } {
+    match qp {
+        .Basic => BasicQueryPlanner.create_plan(data, mdm, mut tx)?
+        .Better => BetterQueryPlanner.create_plan(data, mdm, mut tx)?
+        .Heuristic => simpledb.opt.HeuristicQueryPlanner.create_plan(data, mdm, mut tx)?
+    }
+}
+
+/// How deep views may nest. In Java a view that selects from itself overflows the stack.
+priv const MAX_VIEW_DEPTH: i32 = 50
+
+/// Creates a plan for each table or view in the query, which is the first step of the basic and the
+/// better planner. `better` selects the planner for the views.
+priv fn table_plans(data: simpledb.parse.QueryData, better: bool, depth: i32, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> Vec<Plan> needs { simpledb.System } fails { simpledb.DbError } {
+    let plans: Vec<Plan> = []
+    for tblname in data.tables() {
+        if mdm.get_view_def(tblname, mut tx)? is .Some(viewdef) {
+            // Recursively plan the view.
+            if depth >= MAX_VIEW_DEPTH { fail simpledb.DbError.runtime("views are nested too deeply") }
+            let parser = simpledb.parse.Parser.new(viewdef)
+            let viewdata = parser.query()?
+            plans.push(plan_nested(viewdata, better, depth + 1, mdm, mut tx)?)
+        } else {
+            plans.push(.Table(Box.new(TablePlan.new(mut tx, tblname, mdm)?)))
+        }
+    }
+    plans
+}
+
+/// Plans a query as a product of its tables, then a selection, then a projection.
+priv fn plan_nested(data: simpledb.parse.QueryData, better: bool, depth: i32, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> Plan needs { simpledb.System } fails { simpledb.DbError } {
+    //Step 1: Create a plan for each mentioned table or view.
+    let plans = table_plans(data, better, depth, mdm, mut tx)?
+    //Step 2: Create the product of all table plans
+    let p = plans.try_remove(0) ?? fail .BadSyntax
+    for nextplan in plans {
+        p = if better {
+            better_product(p, nextplan, tx)?
+        } else {
+            .Product(Box.new(ProductPlan.new(move p, nextplan.clone())?))
+        }
+    }
+    //Step 3: Add a selection plan for the predicate
+    let selected: Plan = .Select(Box.new(SelectPlan.new(move p, data.pred())))
+    //Step 4: Project on the field names
+    .Project(Box.new(ProjectPlan.new(move selected, data.fields())?))
+}

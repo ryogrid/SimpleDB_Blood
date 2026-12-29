@@ -1,0 +1,147 @@
+namespace simpledb.file
+
+/// Reads and writes blocks of the files in the database directory.
+///
+/// A `FileMgr` is a handle. `share` makes another handle on the same open files, and the last
+/// `close` closes them. The mutex takes the place of Java's `synchronized` methods.
+pub linear struct FileMgr {
+    priv db_directory: str
+    priv blocksize: i32
+    priv is_new: bool
+    priv open_files: std.sync.Shared<std.sync.Mutex<OpenFiles>>
+}
+
+priv linear struct OpenFiles {
+    index: Map<str, u64>
+    fds: Vec<std.os.Fd>
+}
+
+/// The file whose advisory lock marks a database directory as open.
+priv const LOCK_FILE: str = "simpledb.log"
+
+/// Opens the database directory, creates it if it does not exist, and removes leftover temporary
+/// tables.
+///
+/// The Java version lets a directory be opened twice at once, which corrupts it. Here the second
+/// open fails.
+pub fn FileMgr.new(db_directory: str, blocksize: i32) -> FileMgr needs { std.sys.Fs } fails { simpledb.DbError } {
+    let is_new = !(std.sys.Fs.exists(db_directory) catch { _ => fail cannot("access", db_directory) })
+    if is_new { std.sys.Fs.make_dir_all(db_directory) catch { _ => fail cannot("create", db_directory) } }
+    let files = OpenFiles { index: Map.new(), fds: Vec.new_linear<std.os.Fd>() }
+    let fm = FileMgr {
+        db_directory: db_directory.clone(),
+        blocksize,
+        is_new,
+        open_files: std.sync.Shared.new_mutex(move files),
+    }
+    errdefer FileMgr.close(move fm)
+    fm.lock_directory()?
+    let entries = std.sys.Fs.list(db_directory) catch { _ => fail cannot("list", db_directory) }
+    for e in entries {
+        if e.name.starts_with("temp") {
+            let _ = try std.sys.Fs.remove(std.path.join(db_directory, e.name))
+        }
+    }
+    fm
+}
+
+/// Another handle on the same files.
+pub fn FileMgr.share(fm: FileMgr) -> FileMgr {
+    FileMgr {
+        db_directory: fm.db_directory.clone(),
+        blocksize: fm.blocksize,
+        is_new: fm.is_new,
+        open_files: fm.open_files.share(),
+    }
+}
+
+/// Gives the handle up. The last one closes the files.
+pub fn FileMgr.close(move fm: FileMgr) needs { std.sys.Fs } {
+    let FileMgr { db_directory: _, blocksize: _, is_new: _, open_files } = move fm
+    std.sync.Shared.release_mutex_with(move open_files) { move files =>
+        let OpenFiles { index: _, fds } = move files
+        Vec.drain_with(move fds) { move fd => std.sys.Fs.close_quiet(move fd) }
+    }
+}
+
+/// Reads a block into `p`. If the block lies beyond the end of the file, `p` keeps its contents.
+pub fn FileMgr.read(fm: FileMgr, blk: BlockId, mut p: Page) needs { std.sys.Fs } fails { simpledb.DbError } {
+    if blk.number() < 0 { fail simpledb.DbError.runtime("cannot read block $blk") }
+    fm.open_files.with_mutex { mut files =>
+        let i = get_file(fm.db_directory, mut files, blk.file_name())?
+        let scratch = std.bytes.Bytes.with_capacity(fm.blocksize.to_u64())
+        let at = blk.number().to_u64() * fm.blocksize.to_u64()
+        let _ = std.sys.Fs.read_at(files.fds[i], at, fm.blocksize.to_u64(), mut scratch) catch {
+            _ => fail simpledb.DbError.runtime("cannot read block $blk")
+        }
+        p.load(scratch.view_of())
+    }
+}
+
+/// Writes `p` to a block and waits until it has reached the disk.
+pub fn FileMgr.write(fm: FileMgr, blk: BlockId, p: Page) needs { std.sys.Fs } fails { simpledb.DbError } {
+    if blk.number() < 0 { fail simpledb.DbError.runtime("cannot write block$blk") }
+    fm.open_files.with_mutex { mut files =>
+        let i = get_file(fm.db_directory, mut files, blk.file_name())?
+        write_block(files.fds[i], blk.number().to_u64() * fm.blocksize.to_u64(), p.contents()) catch {
+            _ => fail simpledb.DbError.runtime("cannot write block$blk")
+        }
+    }
+}
+
+/// Adds a block of zeros to the end of a file.
+pub fn FileMgr.append(fm: FileMgr, filename: str) -> BlockId needs { std.sys.Fs } fails { simpledb.DbError } {
+    fm.open_files.with_mutex { mut files =>
+        let i = get_file(fm.db_directory, mut files, filename)?
+        let size = std.sys.Fs.size(files.fds[i]) catch { _ => fail cannot("access", filename) }
+        let blknum = size / fm.blocksize.to_u64()
+        let blk = BlockId.new(filename, blknum.to_i32())
+        let b: Vec<u8> = Vec.filled(fm.blocksize.to_u64(), 0)
+        write_block(files.fds[i], blknum * fm.blocksize.to_u64(), b) catch {
+            _ => fail simpledb.DbError.runtime("cannot append block$blk")
+        }
+        blk
+    }
+}
+
+/// The number of blocks in a file. Creates the file if it does not exist.
+pub fn FileMgr.length(fm: FileMgr, filename: str) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
+    fm.open_files.with_mutex { mut files =>
+        let i = get_file(fm.db_directory, mut files, filename)?
+        let size = std.sys.Fs.size(files.fds[i]) catch { _ => fail cannot("access", filename) }
+        (size / fm.blocksize.to_u64()).to_i32()
+    }
+}
+
+pub fn FileMgr.is_new(fm: FileMgr) -> bool { fm.is_new }
+
+pub fn FileMgr.block_size(fm: FileMgr) -> i32 { fm.blocksize }
+
+/// The position of the open file in `files.fds`, opening or creating it if necessary.
+priv fn get_file(dir: str, mut files: OpenFiles, filename: str) -> u64 needs { std.sys.Fs } fails { simpledb.DbError } {
+    if files.index.get_view_str(filename) is .Some(i) { return i }
+    let fd = std.sys.Fs.open(std.path.join(dir, filename), .ReadWriteCreate) catch { _ => fail cannot("access", filename) }
+    files.fds.push_linear(move fd)
+    let i = files.fds.len_linear() - 1
+    files.index.insert(filename.clone(), i)
+    i
+}
+
+/// Java opens its files in mode `rws`, which writes through to the disk.
+priv fn write_block(fd: std.os.Fd, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.write_at(fd, at, bytes)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn FileMgr.lock_directory(fm: FileMgr) needs { std.sys.Fs } fails { simpledb.DbError } {
+    fm.open_files.with_mutex { mut files =>
+        let i = get_file(fm.db_directory, mut files, LOCK_FILE)?
+        std.sys.Fs.lock(files.fds[i], .ExclusiveNonBlocking) catch {
+            _ => fail simpledb.DbError.runtime("database ${fm.db_directory} is already open")
+        }
+    }
+}
+
+priv fn cannot(action: str, name: str) -> simpledb.DbError {
+    simpledb.DbError.runtime("cannot $action $name")
+}

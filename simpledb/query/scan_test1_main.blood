@@ -1,0 +1,38 @@
+/// Selects and projects the records of a table.
+namespace simpledb.query.scan_test1
+
+pub fn main() needs { simpledb.System, std.sys.Random } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("scantest1")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+
+    let sch = simpledb.record.Schema.new()
+    sch.add_int_field("A")
+    sch.add_string_field("B", 9)
+    let layout = simpledb.record.Layout.new(sch)?
+    let s1 = simpledb.record.TableScan.new(mut tx, "T", layout)?
+
+    s1.before_first(mut tx)?
+    let n: i32 = 200
+    simpledb.println("Inserting $n random records.")
+    for _ in 0..n {
+        s1.insert(mut tx)?
+        let k = simpledb.java.random_int(50)?
+        s1.set_int(mut tx, "A", k)?
+        s1.set_string(mut tx, "B", "rec$k")?
+    }
+    s1.close(mut tx)?
+
+    let s2: simpledb.query.Scan = .Table(Box.new(simpledb.record.TableScan.new(mut tx, "T", layout)?))
+    // selecting all records where A=10
+    let t = simpledb.query.Term.new(.Field("A"), .Val(.Int(10)))
+    let pred = simpledb.query.Predicate.from_term(move t)
+    simpledb.println("The predicate is $pred")
+    let s3: simpledb.query.Scan = .Select(Box.new(simpledb.query.SelectScan.new(move s2, move pred)))
+    let fields = ["B"]
+    let s4: simpledb.query.Scan = .Project(Box.new(simpledb.query.ProjectScan.new(move s3, fields)))
+    while s4.next(mut tx)? { simpledb.println(s4.get_string(mut tx, "B")?) }
+    s4.close(mut tx)?
+    tx.commit()?
+}

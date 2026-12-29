@@ -1,0 +1,93 @@
+namespace simpledb.query
+
+// The operations of Java's `UpdateScan` interface, implemented by table scans and selections. For
+// any other scan they fail, where Java's downcast throws a `ClassCastException`.
+
+/// Changes a field of the current record.
+pub fn Scan.set_val(s: Scan, mut tx: simpledb.tx.Transaction, fldname: str, val: Constant) needs { simpledb.System } fails { simpledb.DbError } {
+    match s {
+        .Table(x) => x.view().set_val(mut tx, fldname, val)?
+        .Select(x) => x.view().set_val(mut tx, fldname, val)?
+        _ => fail not_updatable(s)
+    }
+}
+
+/// Changes an integer field of the current record.
+pub fn Scan.set_int(s: Scan, mut tx: simpledb.tx.Transaction, fldname: str, val: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    match s {
+        .Table(x) => x.view().set_int(mut tx, fldname, val)?
+        .Select(x) => x.view().set_int(mut tx, fldname, val)?
+        _ => fail not_updatable(s)
+    }
+}
+
+/// Changes a string field of the current record.
+pub fn Scan.set_string(s: Scan, mut tx: simpledb.tx.Transaction, fldname: str, val: str) needs { simpledb.System } fails { simpledb.DbError } {
+    match s {
+        .Table(x) => x.view().set_string(mut tx, fldname, val)?
+        .Select(x) => x.view().set_string(mut tx, fldname, val)?
+        _ => fail not_updatable(s)
+    }
+}
+
+/// Inserts a new record somewhere in the scan and moves to it.
+pub fn Scan.insert(mut s: Scan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    match move s {
+        .Table(x) => {
+            defer { s = .Table(move x) }
+            let m = x.view_of_mut()
+            m[0].insert(mut tx)?
+        }
+        .Select(x) => {
+            defer { s = .Select(move x) }
+            let m = x.view_of_mut()
+            m[0].insert(mut tx)?
+        }
+        other => {
+            defer { s = move other }
+            fail not_updatable(other)
+        }
+    }
+}
+
+/// Deletes the current record.
+pub fn Scan.delete(s: Scan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    match s {
+        .Table(x) => x.view().delete(mut tx)?
+        .Select(x) => x.view().delete(mut tx)?
+        _ => fail not_updatable(s)
+    }
+}
+
+/// The identifier of the current record.
+pub fn Scan.get_rid(s: Scan) -> simpledb.record.RID fails { simpledb.DbError } {
+    match s {
+        .Table(x) => x.view().get_rid()
+        .Select(x) => x.view().get_rid()?
+        _ => fail not_updatable(s)
+    }
+}
+
+/// Moves to the record with this identifier.
+pub fn Scan.move_to_rid(mut s: Scan, mut tx: simpledb.tx.Transaction, rid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
+    match move s {
+        .Table(x) => {
+            defer { s = .Table(move x) }
+            let m = x.view_of_mut()
+            m[0].move_to_rid(mut tx, rid)?
+        }
+        .Select(x) => {
+            defer { s = .Select(move x) }
+            let m = x.view_of_mut()
+            m[0].move_to_rid(mut tx, rid)?
+        }
+        other => {
+            defer { s = move other }
+            fail not_updatable(other)
+        }
+    }
+}
+
+priv fn not_updatable(s: Scan) -> simpledb.DbError {
+    simpledb.DbError.class_cast("class ${s.class_name()} cannot be cast to class simpledb.query.UpdateScan")
+}

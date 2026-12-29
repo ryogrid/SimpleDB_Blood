@@ -1,0 +1,24 @@
+namespace simpledb.materialize
+
+/// The *max* aggregation function.
+pub struct MaxFn {
+    priv fldname: str
+    priv val: Option<simpledb.query.Constant>
+}
+
+pub fn MaxFn.new(fldname: str) -> MaxFn { MaxFn { fldname: fldname.clone(), val: .None } }
+
+pub fn MaxFn.process_first(mut m: MaxFn, s: simpledb.query.Scan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    m.val = .Some(s.get_val(mut tx, m.fldname)?)
+}
+
+pub fn MaxFn.process_next(mut m: MaxFn, s: simpledb.query.Scan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    let newval = s.get_val(mut tx, m.fldname)?
+    if newval.compare_to(m.value()?)? == .Greater { m.val = .Some(move newval) }
+}
+
+pub fn MaxFn.field_name(m: MaxFn) -> str { "maxof${m.fldname}" }
+
+pub fn MaxFn.value(m: MaxFn) -> simpledb.query.Constant fails { simpledb.DbError } {
+    m.val.clone() ?? fail simpledb.DbError.null_pointer("no record processed")
+}

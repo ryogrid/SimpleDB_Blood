@@ -1,0 +1,68 @@
+namespace simpledb.record
+
+/// The record schema of a table: the name and type of each field, and the length of each varchar
+/// field.
+pub struct Schema {
+    /// Field names in the order they were added. A name that is added twice appears twice.
+    priv fields: Vec<str>
+    /// The type and length of each field. A name that is added twice keeps the last ones.
+    priv info: Map<str, FieldInfo>
+}
+
+@derive(Copy)
+priv struct FieldInfo {
+    field_type: i32
+    length: i32
+}
+
+/// `java.sql.Types.INTEGER`, the code stored in the catalog.
+pub const INTEGER: i32 = 4
+/// `java.sql.Types.VARCHAR`, the code stored in the catalog.
+pub const VARCHAR: i32 = 12
+
+pub fn Schema.new() -> Schema {
+    Schema { fields: [], info: Map.new() }
+}
+
+/// Adds a field. `length` only matters for a varchar field, where it is the declared length.
+pub fn Schema.add_field(mut sch: Schema, fldname: str, field_type: i32, length: i32) {
+    sch.fields.push(fldname.clone())
+    sch.info.insert(fldname.clone(), FieldInfo { field_type, length })
+}
+
+pub fn Schema.add_int_field(mut sch: Schema, fldname: str) {
+    sch.add_field(fldname, INTEGER, 0)
+}
+
+/// Adds a string field with the declared length, for example 8 for `varchar(8)`.
+pub fn Schema.add_string_field(mut sch: Schema, fldname: str, length: i32) {
+    sch.add_field(fldname, VARCHAR, length)
+}
+
+/// Adds a field with the type and length it has in another schema.
+pub fn Schema.add(mut sch: Schema, fldname: str, other: Schema) fails { simpledb.DbError } {
+    sch.add_field(fldname, other.field_type(fldname)?, other.length(fldname)?)
+}
+
+/// Adds all fields of another schema.
+pub fn Schema.add_all(mut sch: Schema, other: Schema) fails { simpledb.DbError } {
+    for fldname in other.fields { sch.add(fldname, other)? }
+}
+
+pub fn Schema.fields(sch: Schema) -> [str] { sch.fields.view_of() }
+
+pub fn Schema.has_field(sch: Schema, fldname: str) -> bool { sch.fields.contains(fldname) }
+
+/// The type of a field, as a `java.sql.Types` code. (`type` in Java.)
+pub fn Schema.field_type(sch: Schema, fldname: str) -> i32 fails { simpledb.DbError } {
+    info(sch, fldname)?.field_type
+}
+
+/// The declared length of a varchar field. Undefined for an integer field.
+pub fn Schema.length(sch: Schema, fldname: str) -> i32 fails { simpledb.DbError } {
+    info(sch, fldname)?.length
+}
+
+priv fn info(sch: Schema, fldname: str) -> FieldInfo fails { simpledb.DbError } {
+    sch.info.lookup_str(fldname) ?? fail simpledb.DbError.null_pointer("unknown field $fldname")
+}

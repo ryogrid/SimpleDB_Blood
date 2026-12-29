@@ -1,0 +1,67 @@
+namespace simpledb.query
+
+/// The relational algebra operator *select*. Passes everything on to the underlying scan, except
+/// that `next` skips records that don't satisfy the predicate.
+pub struct SelectScan {
+    priv s: Scan
+    priv pred: Predicate
+}
+
+pub fn SelectScan.new(move s: Scan, move pred: Predicate) -> SelectScan { SelectScan { s, pred } }
+
+pub fn SelectScan.before_first(mut ss: SelectScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.before_first(mut tx)?
+}
+
+pub fn SelectScan.next(mut ss: SelectScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    while ss.s.next(mut tx)? {
+        if ss.pred.is_satisfied(ss.s, mut tx)? { return true }
+    }
+    false
+}
+
+pub fn SelectScan.get_int(ss: SelectScan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.get_int(mut tx, fldname)?
+}
+
+pub fn SelectScan.get_string(ss: SelectScan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.get_string(mut tx, fldname)?
+}
+
+pub fn SelectScan.get_val(ss: SelectScan, mut tx: simpledb.tx.Transaction, fldname: str) -> Constant needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.get_val(mut tx, fldname)?
+}
+
+pub fn SelectScan.has_field(ss: SelectScan, fldname: str) -> bool { ss.s.has_field(fldname) }
+
+pub fn SelectScan.close(mut ss: SelectScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.close(mut tx)?
+}
+
+// UpdateScan methods. They fail if the underlying scan is not updatable.
+
+pub fn SelectScan.set_int(ss: SelectScan, mut tx: simpledb.tx.Transaction, fldname: str, val: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.set_int(mut tx, fldname, val)?
+}
+
+pub fn SelectScan.set_string(ss: SelectScan, mut tx: simpledb.tx.Transaction, fldname: str, val: str) needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.set_string(mut tx, fldname, val)?
+}
+
+pub fn SelectScan.set_val(ss: SelectScan, mut tx: simpledb.tx.Transaction, fldname: str, val: Constant) needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.set_val(mut tx, fldname, val)?
+}
+
+pub fn SelectScan.insert(mut ss: SelectScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.insert(mut tx)?
+}
+
+pub fn SelectScan.delete(ss: SelectScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.delete(mut tx)?
+}
+
+pub fn SelectScan.get_rid(ss: SelectScan) -> simpledb.record.RID fails { simpledb.DbError } { ss.s.get_rid()? }
+
+pub fn SelectScan.move_to_rid(mut ss: SelectScan, mut tx: simpledb.tx.Transaction, rid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
+    ss.s.move_to_rid(mut tx, rid)?
+}

@@ -1,0 +1,46 @@
+/// Prints the product of two tables.
+namespace simpledb.query.product_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("producttest")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+
+    let sch1 = simpledb.record.Schema.new()
+    sch1.add_int_field("A")
+    sch1.add_string_field("B", 9)
+    let layout1 = simpledb.record.Layout.new(sch1)?
+    let sch2 = simpledb.record.Schema.new()
+    sch2.add_int_field("C")
+    sch2.add_string_field("D", 9)
+    let layout2 = simpledb.record.Layout.new(sch2)?
+
+    let ts1 = simpledb.record.TableScan.new(mut tx, "T1", layout1)?
+    ts1.before_first(mut tx)?
+    let n: i32 = 200
+    simpledb.println("Inserting $n records into T1.")
+    for i in 0..n {
+        ts1.insert(mut tx)?
+        ts1.set_int(mut tx, "A", i)?
+        ts1.set_string(mut tx, "B", "aaa$i")?
+    }
+    ts1.close(mut tx)?
+
+    let ts2 = simpledb.record.TableScan.new(mut tx, "T2", layout2)?
+    ts2.before_first(mut tx)?
+    simpledb.println("Inserting $n records into T2.")
+    for i in 0..n {
+        ts2.insert(mut tx)?
+        ts2.set_int(mut tx, "C", n - i - 1)?
+        ts2.set_string(mut tx, "D", "bbb${n - i - 1}")?
+    }
+    ts2.close(mut tx)?
+
+    let s1: simpledb.query.Scan = .Table(Box.new(simpledb.record.TableScan.new(mut tx, "T1", layout1)?))
+    let s2: simpledb.query.Scan = .Table(Box.new(simpledb.record.TableScan.new(mut tx, "T2", layout2)?))
+    let s3: simpledb.query.Scan = .Product(Box.new(simpledb.query.ProductScan.new(move s1, move s2, mut tx)?))
+    while s3.next(mut tx)? { simpledb.println(s3.get_string(mut tx, "B")?) }
+    s3.close(mut tx)?
+    tx.commit()?
+}

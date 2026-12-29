@@ -1,0 +1,228 @@
+/// The engine on a file system in memory: transactions, recovery, planners and operators, and the
+/// places where the port differs from Java on purpose.
+namespace tests.engine
+
+test "a crash undoes the unfinished transaction and keeps the committed ones" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
+        let blk = simpledb.file.BlockId.new("data", 1)
+        {
+            let db = simpledb.server.SimpleDB.new_basic("testdb", 400, 8)?
+            defer simpledb.server.SimpleDB.close(move db)
+            let tx1 = db.new_tx()?
+            defer simpledb.tx.Transaction.close(move tx1)
+            tx1.pin(blk)?
+            tx1.set_int(blk, 80, 1, true)?
+            tx1.set_string(blk, 40, "one", true)?
+            tx1.commit()?
+            let tx2 = db.new_tx()?
+            defer simpledb.tx.Transaction.abandon(move tx2)
+            tx2.pin(blk)?
+            tx2.set_int(blk, 80, 2, true)?
+            tx2.set_string(blk, 40, "two", true)?
+            db.buffer_mgr().flush_all(tx2.number())?
+        }
+        let db = simpledb.server.SimpleDB.new_basic("testdb", 400, 8)?
+        defer simpledb.server.SimpleDB.close(move db)
+        let tx = db.new_tx()?
+        defer simpledb.tx.Transaction.close(move tx)
+        tx.pin(blk)?
+        assert tx.get_int(blk, 80)? == 2
+        tx.unpin(blk)?
+        tx.recover()?
+        tx.pin(blk)?
+        assert tx.get_int(blk, 80)? == 1
+        assert tx.get_string(blk, 40)? == "one"
+    }
+}
+
+test "a transaction that is dropped half-way rolls back" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
+        let db = simpledb.server.SimpleDB.new("testdb")?
+        defer simpledb.server.SimpleDB.close(move db)
+        let _ = tests.support.update(db, "create table t(a int)")?
+        {
+            let tx = db.new_tx()?
+            defer simpledb.tx.Transaction.close(move tx)
+            let _ = db.planner().execute_update("insert into t(a) values(1)", db.md_mgr()?, mut tx)?
+        }
+        assert tests.support.query(db, "select a from t")?.is_empty()
+    }
+}
+
+test "a transaction that has used up the buffers can roll back" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        let db = simpledb.server.SimpleDB.new_basic("testdb", 400, 3)?
+        defer simpledb.server.SimpleDB.close(move db)
+        let tx = db.new_tx()?
+        defer simpledb.tx.Transaction.close(move tx)
+        for i in 0i32..3 {
+            let blk = simpledb.file.BlockId.new("data", i)
+            tx.pin(blk)?
+            tx.set_int(blk, 0, i + 1, true)?
+        }
+        assert (try tx.pin(simpledb.file.BlockId.new("data", 3))) is .Err(.BufferAbort)
+        tx.rollback()?
+        assert db.buffer_mgr().available() == 3
+    }
+}
+
+test "every configuration returns the same records" {
+    let setup: Vec<str> = [
+        "create table student(sid int, sname varchar(10), majorid int)",
+        "create table dept(did int, dname varchar(8))",
+        "create index idxmajor on student(majorid)",
+        "create index idxdid on dept(did)",
+    ]
+    let inserts: Vec<str> = []
+    for i in 0..5 { inserts.push("insert into dept(did, dname) values(${i * 10}, 'dept$i')") }
+    for i in 0..40 { inserts.push("insert into student(sid, sname, majorid) values($i, 'st${i % 7}', ${(i * 3) % 5 * 10})") }
+    let changes = ["update student set majorid = 40 where sname = 'st3'", "delete from student where majorid = 30", "delete from dept where did = 0"]
+    let queries = [
+        "select sid from student where majorid = 40",
+        "select sname, dname from student, dept where majorid = did",
+        "select sid, did from student, dept where sname = 'st1'",
+        "select sid, dname from dept, student where majorid = did and did = 20",
+    ]
+    let expected: Vec<Vec<str>> = []
+    let configurations: Vec<simpledb.server.Options> = [
+        simpledb.server.Options {},
+        simpledb.server.Options { query_planner: .Better },
+        simpledb.server.Options { query_planner: .Heuristic, update_planner: .Index },
+        simpledb.server.Options { query_planner: .Heuristic, update_planner: .Index, index_kind: .BTree, buffer_size: 20 },
+    ]
+    for options in configurations {
+        provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
+            let db = simpledb.server.SimpleDB.with_options("testdb", options)?
+            defer simpledb.server.SimpleDB.close(move db)
+            let _ = tests.support.update_all(db, setup)?
+            let _ = tests.support.update_all(db, inserts)?
+            assert tests.support.update_all(db, changes)? == [6, 7, 1]
+            for i in 0..queries.len() {
+                let rows = tests.support.sorted_query(db, queries[i])?
+                if expected.len() <= i { expected.push(rows.clone()) }
+                assert !rows.is_empty() && rows == expected[i]
+            }
+        }
+    }
+}
+
+priv fn table(name: str, db: simpledb.server.SimpleDB, mut tx: simpledb.tx.Transaction) -> simpledb.plan.Plan needs { simpledb.System } fails { simpledb.DbError } {
+    .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, name, db.md_mgr()?)?))
+}
+
+/// The Java class fails on its first record, so there is nothing to compare with but a product.
+test "a merge join returns the same records as a product with a selection" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
+        let db = simpledb.server.SimpleDB.with_options("testdb", simpledb.server.Options { buffer_size: 30 })?
+        defer simpledb.server.SimpleDB.close(move db)
+        let cmds: Vec<str> = ["create table l(a int, b int)", "create table r(c int, d int)"]
+        // Runs of equal values on both sides, and values that occur on one side only.
+        for i in 0..40 { cmds.push("insert into l(a, b) values(${(i * 7) % 12}, $i)") }
+        for i in 0..45 { cmds.push("insert into r(c, d) values(${(i * 5) % 9 * 2}, $i)") }
+        let _ = tests.support.update_all(db, cmds)?
+        let tx = db.new_tx()?
+        defer simpledb.tx.Transaction.close(move tx)
+        let l = table("l", db, mut tx)?
+        let r = table("r", db, mut tx)?
+        let join: simpledb.plan.Plan = .MergeJoin(Box.new(simpledb.materialize.MergeJoinPlan.new(l, r, "a", "c")?))
+        let joined = tests.support.records(join, mut tx)?
+        let product: simpledb.plan.Plan = .Product(Box.new(simpledb.plan.ProductPlan.new(l.clone(), r.clone())?))
+        let pred = simpledb.query.Predicate.from_term(simpledb.query.Term.new(.Field("a"), .Field("c")))
+        let selected = tests.support.records(.Select(Box.new(simpledb.plan.SelectPlan.new(move product, pred))), mut tx)?
+        joined.sort()
+        selected.sort()
+        assert joined.len() > 50
+        assert joined == selected
+
+        // A second pass gives the same records again.
+        let s = join.open(mut tx)?
+        for _ in 0..2 {
+            let count: u64 = 0
+            while s.next(mut tx)? { count += 1 }
+            assert count == joined.len()
+            s.before_first(mut tx)?
+        }
+        s.close(mut tx)?
+    }
+}
+
+test "a table whose records cannot be stored is rejected" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
+        let db = simpledb.server.SimpleDB.new("testdb")?
+        defer simpledb.server.SimpleDB.close(move db)
+        assert tests.support.failure(db, "create table t(s varchar(400))").contains("does not fit into a block")
+        // The slot size overflows to a negative number, and to 0.
+        assert tests.support.failure(db, "create table t(s varchar(2147483647))").contains("does not fit into a block")
+        assert tests.support.failure(db, "create table t(s varchar(2147483647), u varchar(2147483637))").contains("does not fit into a block")
+        assert tests.support.update(db, "create table t(s varchar(392))")? == 0
+        assert tests.support.update(db, "insert into t(s) values('x')")? == 1
+    }
+}
+
+test "a view that selects from itself fails" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
+        let db = simpledb.server.SimpleDB.new("testdb")?
+        defer simpledb.server.SimpleDB.close(move db)
+        let _ = tests.support.update_all(db, ["create table t(a int)", "insert into t(a) values(5)", "create view v as select a from t", "create view w as select a from w"])?
+        assert tests.support.query(db, "select a from v")? == ["5"]
+        assert tests.support.failure(db, "select a from w").contains("nested too deeply")
+    }
+}
+
+test "an open database cannot be opened again" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.path.join(dir.path(), "db")
+        let db = simpledb.server.SimpleDB.new_basic(path, 400, 8)?
+        assert (try { let other = simpledb.server.SimpleDB.new_basic(path, 400, 8)?
+            other.close() }) is .Err(.Runtime(_))
+        db.close()
+        let again = simpledb.server.SimpleDB.new_basic(path, 400, 8)?
+        again.close()
+    }
+}
+
+test "a temporary table does not take over an old file" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
+        let db = simpledb.server.SimpleDB.new("testdb")?
+        defer simpledb.server.SimpleDB.close(move db)
+        let tx = db.new_tx()?
+        defer simpledb.tx.Transaction.close(move tx)
+        let _ = tx.append("temp1.tbl")?
+        let sch = simpledb.record.Schema.new()
+        sch.add_int_field("a")
+        assert simpledb.materialize.TempTable.new(mut tx, sch)?.table_name() == "temp2"
+    }
+}
+
+test "a failed heuristic plan leaves nothing behind for the next query" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
+        let db = simpledb.server.SimpleDB.with_options("testdb", simpledb.server.Options { query_planner: .Heuristic, update_planner: .Index })?
+        defer simpledb.server.SimpleDB.close(move db)
+        let _ = tests.support.update_all(db, ["create table t(a int)", "insert into t(a) values(5)"])?
+        assert tests.support.failure(db, "select a from t, nosuch") != ""
+        assert tests.support.query(db, "select a from t")? == ["5"]
+    }
+}
+
+test "a result set ends with its transaction" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
+        let conn = simpledb.jdbc.embedded.EmbeddedDriver.connect("jdbc:simpledb:testdb")?
+        defer simpledb.jdbc.embedded.EmbeddedConnection.abort(move conn)
+        let stmt = conn.create_statement()
+        let _ = stmt.execute_update(mut conn, "create table t(a int)")?
+        let _ = stmt.execute_update(mut conn, "insert into t(a) values(5)")?
+        let rs = stmt.execute_query(mut conn, "select a from t")?
+        assert rs.next(mut conn)?
+        assert rs.get_int(mut conn, "A")? == 5
+        let before = conn.transaction_number()
+        let _ = stmt.execute_update(mut conn, "insert into t(a) values(6)")?
+        assert conn.transaction_number() != before
+        // Using it fails, and does not disturb the new transaction.
+        let current = conn.transaction_number()
+        assert (try rs.next(mut conn)) is .Err(.Sql(_))
+        rs.close(mut conn)?
+        assert conn.transaction_number() == current
+    }
+}

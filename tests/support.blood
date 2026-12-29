@@ -1,0 +1,59 @@
+/// What the tests share.
+namespace tests.support
+
+/// Executes statements, each in its own transaction, and returns the numbers of affected records.
+pub fn update_all(db: simpledb.server.SimpleDB, cmds: [str]) -> Vec<i32> needs { simpledb.System } fails { simpledb.DbError } {
+    let counts: Vec<i32> = []
+    for cmd in cmds { counts.push(update(db, cmd)?) }
+    counts
+}
+
+pub fn update(db: simpledb.server.SimpleDB, cmd: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let n = db.planner().execute_update(cmd, db.md_mgr()?, mut tx)?
+    tx.commit()?
+    n
+}
+
+/// The records of a query in the order in which it returns them, each as its values joined by '|'.
+pub fn query(db: simpledb.server.SimpleDB, qry: str) -> Vec<str> needs { simpledb.System } fails { simpledb.DbError } {
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let p = db.planner().create_query_plan(qry, db.md_mgr()?, mut tx)?
+    let rows = records(p, mut tx)?
+    tx.commit()?
+    rows
+}
+
+pub fn sorted_query(db: simpledb.server.SimpleDB, qry: str) -> Vec<str> needs { simpledb.System } fails { simpledb.DbError } {
+    let rows = query(db, qry)?
+    rows.sort()
+    rows
+}
+
+/// The records of a plan, each as its values joined by '|'.
+pub fn records(p: simpledb.plan.Plan, mut tx: simpledb.tx.Transaction) -> Vec<str> needs { simpledb.System } fails { simpledb.DbError } {
+    let rows: Vec<str> = []
+    let sch = p.schema()
+    let s = p.open(mut tx)?
+    while s.next(mut tx)? {
+        let vals: Vec<str> = []
+        for f in sch.fields() { vals.push("${s.get_val(mut tx, f)?}") }
+        rows.push(std.text.join(vals, "|"))
+    }
+    s.close(mut tx)?
+    rows
+}
+
+/// The text of the failure of a query or an update, or an empty string.
+pub fn failure(db: simpledb.server.SimpleDB, stmt: str) -> str needs { simpledb.System } {
+    let done = try {
+        if stmt.starts_with("select") {
+            let _ = query(db, stmt)?
+        } else {
+            let _ = update(db, stmt)?
+        }
+    }
+    if done is .Err(e) { e.to_text() } else { "" }
+}

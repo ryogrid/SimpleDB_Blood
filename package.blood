@@ -1,0 +1,9 @@
+/// SimpleDB 3.4, ported from Java to Blood. See docs/DESIGN.md.
+Package {
+    name: "simpledb"
+    version: "0.1.0"
+    entry: "simpleclient.simple_ij.main"
+    toolchain: "0.0.26"
+    caps: [.Fs, .Stdio, .Net, .Scheduler, .Clock, .Env, .Random]
+    test_caps: [.Fs, .Stdio, .Net, .Scheduler, .Clock, .Env, .Random, .Process]
+}

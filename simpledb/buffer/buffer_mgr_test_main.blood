@@ -1,0 +1,37 @@
+/// Pins and unpins blocks in a pool of 3 buffers. One attempt has to time out.
+namespace simpledb.buffer.buffer_mgr_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("buffermgrtest", 400, 3)? // only 3 buffers
+    defer simpledb.server.SimpleDB.close(move db)
+    let bm = db.buffer_mgr()
+
+    let buff: Vec<Option<u64>> = Vec.filled(6, .None)
+    buff[0] = .Some(bm.pin(block(0))?)
+    buff[1] = .Some(bm.pin(block(1))?)
+    buff[2] = .Some(bm.pin(block(2))?)
+    unpin(bm, mut buff[1])
+    buff[3] = .Some(bm.pin(block(0))?) // block 0 pinned twice
+    buff[4] = .Some(bm.pin(block(1))?) // block 1 repinned
+    simpledb.println("Available buffers: ${bm.available()}")
+    simpledb.println("Attempting to pin block 3...")
+    match (try bm.pin(block(3))) { // will not work; no buffers left
+        .Ok(b) => { buff[5] = .Some(b) }
+        .Err(.BufferAbort) => simpledb.println("Exception: No available buffers\n")
+        .Err(e) => fail e
+    }
+    unpin(bm, mut buff[2])
+    buff[5] = .Some(bm.pin(block(3))?) // now this works
+
+    simpledb.println("Final Buffer Allocation:")
+    for i in 0..buff.len() {
+        if buff[i] is .Some(b) && bm.block(b) is .Some(blk) { simpledb.println("buff[$i] pinned to block $blk") }
+    }
+}
+
+priv fn block(n: i32) -> simpledb.file.BlockId { simpledb.file.BlockId.new("testfile", n) }
+
+priv fn unpin(bm: simpledb.buffer.BufferMgr, mut buff: Option<u64>) {
+    if buff is .Some(b) { bm.unpin(b) }
+    buff = .None
+}

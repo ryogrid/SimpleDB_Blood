@@ -1,0 +1,27 @@
+namespace simpledb.plan
+
+/// The plan of a *project*.
+pub struct ProjectPlan {
+    priv p: Plan
+    priv schema: simpledb.record.Schema
+}
+
+/// Fails if the underlying plan does not have one of the fields.
+pub fn ProjectPlan.new(move p: Plan, fieldlist: [str]) -> ProjectPlan fails { simpledb.DbError } {
+    let schema = simpledb.record.Schema.new()
+    for fldname in fieldlist { schema.add(fldname, p.schema())? }
+    ProjectPlan { p, schema }
+}
+
+pub fn ProjectPlan.open(pp: ProjectPlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    let s = pp.p.open(mut tx)?
+    .Project(Box.new(simpledb.query.ProjectScan.new(move s, pp.schema.fields())))
+}
+
+pub fn ProjectPlan.blocks_accessed(pp: ProjectPlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } { pp.p.blocks_accessed(tx)? }
+
+pub fn ProjectPlan.records_output(pp: ProjectPlan) -> i32 fails { simpledb.DbError } { pp.p.records_output()? }
+
+pub fn ProjectPlan.distinct_values(pp: ProjectPlan, fldname: str) -> i32 fails { simpledb.DbError } { pp.p.distinct_values(fldname)? }
+
+pub fn ProjectPlan.schema(pp: ProjectPlan) -> simpledb.record.Schema { pp.schema.clone() }

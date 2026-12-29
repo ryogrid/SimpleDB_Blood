@@ -1,0 +1,86 @@
+/// Run this program twice. The first run leaves a transaction unfinished; the second one recovers.
+namespace simpledb.tx.recovery.recovery_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("recoverytest", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    if db.file_mgr().length("testfile")? == 0 {
+        initialize(db)?
+        modify(db)?
+    } else {
+        recover(db)?
+    }
+}
+
+priv fn initialize(db: simpledb.server.SimpleDB) needs { simpledb.System } fails { simpledb.DbError } {
+    let tx1 = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx1)
+    let tx2 = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx2)
+    tx1.pin(block(0))?
+    tx2.pin(block(1))?
+    let pos: i32 = 0
+    for _ in 0..6 {
+        tx1.set_int(block(0), pos, pos, false)?
+        tx2.set_int(block(1), pos, pos, false)?
+        pos += simpledb.file.INT_BYTES
+    }
+    tx1.set_string(block(0), 30, "abc", false)?
+    tx2.set_string(block(1), 30, "def", false)?
+    tx1.commit()?
+    tx2.commit()?
+    print_values(db, "After Initialization:")?
+}
+
+priv fn modify(db: simpledb.server.SimpleDB) needs { simpledb.System } fails { simpledb.DbError } {
+    let tx3 = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx3)
+    let tx4 = db.new_tx()?
+    // tx4 stops at the end without committing or rolling back, so all its changes should be undone
+    // during recovery.
+    defer simpledb.tx.Transaction.abandon(move tx4)
+    tx3.pin(block(0))?
+    tx4.pin(block(1))?
+    let pos: i32 = 0
+    for _ in 0..6 {
+        tx3.set_int(block(0), pos, pos + 100, true)?
+        tx4.set_int(block(1), pos, pos + 100, true)?
+        pos += simpledb.file.INT_BYTES
+    }
+    tx3.set_string(block(0), 30, "uvw", true)?
+    tx4.set_string(block(1), 30, "xyz", true)?
+    db.buffer_mgr().flush_all(3)?
+    db.buffer_mgr().flush_all(4)?
+    print_values(db, "After modification:")?
+
+    tx3.rollback()?
+    print_values(db, "After rollback:")?
+}
+
+priv fn recover(db: simpledb.server.SimpleDB) needs { simpledb.System } fails { simpledb.DbError } {
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.abandon(move tx)
+    tx.recover()?
+    print_values(db, "After recovery:")?
+}
+
+/// Prints the values that made it to disk.
+priv fn print_values(db: simpledb.server.SimpleDB, msg: str) needs { simpledb.System } fails { simpledb.DbError } {
+    simpledb.println(msg)
+    let fm = db.file_mgr()
+    let p0 = simpledb.file.Page.new(fm.block_size())
+    let p1 = simpledb.file.Page.new(fm.block_size())
+    fm.read(block(0), mut p0)?
+    fm.read(block(1), mut p1)?
+    let pos: i32 = 0
+    for _ in 0..6 {
+        simpledb.print("${p0.get_int(pos)?} ")
+        simpledb.print("${p1.get_int(pos)?} ")
+        pos += simpledb.file.INT_BYTES
+    }
+    simpledb.print("${p0.get_string(30)?} ")
+    simpledb.print("${p1.get_string(30)?} ")
+    simpledb.println("")
+}
+
+priv fn block(n: i32) -> simpledb.file.BlockId { simpledb.file.BlockId.new("testfile", n) }

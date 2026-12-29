@@ -1,0 +1,54 @@
+/// Finds the grades of all students in the database `studentdb`, which must have an index on
+/// `enroll(studentid)`.
+namespace simpledb.index.query.index_join_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("studentdb")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let mdm = db.md_mgr()?
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+
+    // Find the index on StudentId.
+    let sid_idx = mdm.get_index_info("enroll", mut tx)?.lookup_str("studentid") ?? fail simpledb.DbError.null_pointer("enroll has no index on studentid")
+
+    // Get plans for the Student and Enroll tables
+    let studentplan: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "student", mdm)?))
+    let enrollplan: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "enroll", mdm)?))
+
+    // Two different ways to use the index in simpledb:
+    use_index_manually(studentplan, enrollplan, sid_idx, "sid", mut tx)?
+    use_index_scan(studentplan, enrollplan, sid_idx, "sid", mut tx)?
+    tx.commit()?
+}
+
+priv fn use_index_manually(p1: simpledb.plan.Plan, p2: simpledb.plan.Plan, ii: simpledb.metadata.IndexInfo, joinfield: str, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    // Open scans on the tables.
+    let s1 = p1.open(mut tx)?
+    let s2 = p2.open(mut tx)?.into_table_scan()? //must be a table scan
+    let idx = ii.open(mut tx)?
+
+    // Loop through s1 records. For each value of the join field,
+    // use the index to find the matching s2 records.
+    while s1.next(mut tx)? {
+        let c = s1.get_val(mut tx, joinfield)?
+        idx.before_first(mut tx, c)?
+        while idx.next(mut tx)? {
+            // Use each datarid to go to the corresponding Enroll record.
+            let datarid = idx.get_data_rid(mut tx)?
+            s2.move_to_rid(mut tx, datarid)? // table scans can move to a specified RID.
+            simpledb.println(s2.get_string(mut tx, "grade")?)
+        }
+    }
+    idx.close(mut tx)?
+    s1.close(mut tx)?
+    s2.close(mut tx)?
+}
+
+priv fn use_index_scan(p1: simpledb.plan.Plan, p2: simpledb.plan.Plan, ii: simpledb.metadata.IndexInfo, joinfield: str, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    // Open an index join scan on the table.
+    let idxplan = simpledb.index.planner.IndexJoinPlan.new(p1.clone(), p2.clone(), ii, joinfield)?
+    let s = idxplan.open(mut tx)?
+    while s.next(mut tx)? { simpledb.println(s.get_string(mut tx, "grade")?) }
+    s.close(mut tx)?
+}

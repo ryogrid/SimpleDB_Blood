@@ -1,0 +1,30 @@
+namespace simpledb.parse
+
+/// Data for the SQL *select* statement.
+pub struct QueryData {
+    priv fields: Vec<str>
+    priv tables: Vec<str>
+    priv pred: simpledb.query.Predicate
+}
+
+pub fn QueryData.new(move fields: Vec<str>, move tables: Vec<str>, move pred: simpledb.query.Predicate) -> QueryData {
+    QueryData { fields, tables, pred }
+}
+
+/// The fields in the select clause.
+pub fn QueryData.fields(d: QueryData) -> [str] { d.fields.view_of() }
+
+/// The tables in the from clause.
+pub fn QueryData.tables(d: QueryData) -> [str] { d.tables.view_of() }
+
+/// Which records are in the output.
+pub fn QueryData.pred(d: QueryData) -> view simpledb.query.Predicate { d.pred }
+
+/// The text of the query. As in Java, string constants lose their quotes.
+impl Show for QueryData {
+    fn show(d: Self, mut s: str) {
+        s.push("select ${std.text.join(d.fields, ", ")} from ${std.text.join(d.tables, ", ")}")
+        let predstring = "${d.pred}"
+        if predstring != "" { s.push(" where $predstring") }
+    }
+}

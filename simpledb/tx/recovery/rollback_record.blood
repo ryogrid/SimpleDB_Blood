@@ -1,0 +1,28 @@
+namespace simpledb.tx.recovery
+
+/// The log record for a rollback.
+@derive(Copy)
+pub struct RollbackRecord {
+    priv txnum: i32
+}
+
+pub fn RollbackRecord.from_page(p: simpledb.file.Page) -> RollbackRecord fails { simpledb.DbError } {
+    RollbackRecord { txnum: p.get_int(simpledb.file.INT_BYTES)? }
+}
+
+pub fn RollbackRecord.op(_r: RollbackRecord) -> i32 { ROLLBACK }
+
+pub fn RollbackRecord.tx_number(r: RollbackRecord) -> i32 { r.txnum }
+
+/// Does nothing, because the record holds no undo information.
+pub fn RollbackRecord.undo(_r: RollbackRecord, mut _tx: simpledb.tx.Transaction) {}
+
+pub fn RollbackRecord.to_text(r: RollbackRecord) -> str { "<ROLLBACK ${r.txnum}>" }
+
+/// Appends the record to the log: the operator, then the transaction number. Returns its LSN.
+pub fn RollbackRecord.write_to_log(lm: simpledb.log.LogMgr, txnum: i32) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
+    let p = simpledb.file.Page.new(2 * simpledb.file.INT_BYTES)
+    p.set_int(0, ROLLBACK)?
+    p.set_int(simpledb.file.INT_BYTES, txnum)?
+    lm.append(p.into_bytes())?
+}

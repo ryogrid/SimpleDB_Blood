@@ -1,0 +1,57 @@
+namespace simpledb.buffer
+
+/// A page in the buffer pool with its status: the disk block it holds, how often it is pinned,
+/// whether it has been modified, and if so by which transaction and up to which log record.
+///
+/// Buffers live inside the pool that [[BufferMgr]] guards. Other classes refer to them by index.
+pub struct Buffer {
+    priv contents: simpledb.file.Page
+    priv blk: Option<simpledb.file.BlockId>
+    priv pins: i32
+    priv txnum: i32
+    priv lsn: i32
+}
+
+pub fn Buffer.new(blocksize: i32) -> Buffer {
+    Buffer { contents: simpledb.file.Page.new(blocksize), blk: .None, pins: 0, txnum: -1, lsn: -1 }
+}
+
+/// The disk block the buffer holds, if it holds one.
+pub fn Buffer.block(b: Buffer) -> Option<simpledb.file.BlockId> { b.blk.clone() }
+
+/// Whether the buffer holds this block.
+pub fn Buffer.holds(b: Buffer, blk: simpledb.file.BlockId) -> bool {
+    if b.blk is .Some(mine) { mine == blk } else { false }
+}
+
+/// Marks the buffer as modified by a transaction. A negative `lsn` means that the change was not
+/// logged.
+pub fn Buffer.set_modified(mut b: Buffer, txnum: i32, lsn: i32) {
+    b.txnum = txnum
+    if lsn >= 0 { b.lsn = lsn }
+}
+
+pub fn Buffer.is_pinned(b: Buffer) -> bool { b.pins > 0 }
+
+pub fn Buffer.modifying_tx(b: Buffer) -> i32 { b.txnum }
+
+/// Reads a block into the buffer, writing the previous contents to disk first if they are dirty.
+pub fn Buffer.assign_to_block(mut b: Buffer, fm: simpledb.file.FileMgr, lm: simpledb.log.LogMgr, blk: simpledb.file.BlockId) needs { std.sys.Fs } fails { simpledb.DbError } {
+    b.flush(fm, lm)?
+    b.blk = .Some(blk.clone())
+    fm.read(blk, mut b.contents)?
+    b.pins = 0
+}
+
+/// Writes the buffer to its disk block if it is dirty. The log goes first.
+pub fn Buffer.flush(mut b: Buffer, fm: simpledb.file.FileMgr, lm: simpledb.log.LogMgr) needs { std.sys.Fs } fails { simpledb.DbError } {
+    if b.txnum >= 0 {
+        lm.flush(b.lsn)?
+        if b.blk is .Some(blk) { fm.write(blk, b.contents)? }
+        b.txnum = -1
+    }
+}
+
+pub fn Buffer.pin(mut b: Buffer) { b.pins += 1 }
+
+pub fn Buffer.unpin(mut b: Buffer) { b.pins -= 1 }

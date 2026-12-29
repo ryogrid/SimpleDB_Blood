@@ -1,0 +1,40 @@
+namespace simpledb.jdbc
+
+/// A statement, in the place of `java.sql.Statement` and `StatementAdapter`. Every call takes the
+/// connection that created it.
+@derive(Copy)
+pub enum Statement {
+    Embedded(simpledb.jdbc.embedded.EmbeddedStatement)
+    Network(simpledb.jdbc.network.NetworkStatement)
+}
+
+/// Executes a query. If it fails, the current transaction is rolled back.
+pub fn Statement.execute_query(st: Statement, mut conn: Connection, qry: str) -> ResultSet needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    match move conn {
+        .Embedded(c) => {
+            defer { conn = .Embedded(move c) }
+            if st is .Embedded(s) { .Embedded(Box.new(s.execute_query(mut c, qry)?)) } else { fail foreign() }
+        }
+        .Network(c) => {
+            defer { conn = .Network(move c) }
+            if st is .Network(s) { .Network(s.execute_query(mut c, qry)?) } else { fail foreign() }
+        }
+    }
+}
+
+/// Executes an insert, delete, update or create statement and commits. Returns the number of affected
+/// records. If it fails, the current transaction is rolled back.
+pub fn Statement.execute_update(st: Statement, mut conn: Connection, cmd: str) -> i32 needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    match move conn {
+        .Embedded(c) => {
+            defer { conn = .Embedded(move c) }
+            if st is .Embedded(s) { s.execute_update(mut c, cmd)? } else { fail foreign() }
+        }
+        .Network(c) => {
+            defer { conn = .Network(move c) }
+            if st is .Network(s) { s.execute_update(mut c, cmd)? } else { fail foreign() }
+        }
+    }
+}
+
+priv fn foreign() -> simpledb.DbError { .Sql("this object belongs to another connection") }

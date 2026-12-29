@@ -1,0 +1,62 @@
+namespace simpledb.jdbc.embedded
+
+/// The result set of an embedded connection. Every call takes the connection it came from.
+///
+/// It is usable only as long as the transaction in which it was opened. After that, using it fails,
+/// and closing it does nothing. In Java, such a call rolls back the connection's current
+/// transaction, which has nothing to do with it.
+pub struct EmbeddedResultSet {
+    priv s: simpledb.query.Scan
+    priv sch: simpledb.record.Schema
+    priv txnum: i32
+}
+
+/// Opens the plan.
+pub fn EmbeddedResultSet.new(plan: simpledb.plan.Plan, mut conn: EmbeddedConnection) -> EmbeddedResultSet needs { simpledb.System } fails { simpledb.DbError } {
+    let txnum = conn.transaction_number()
+    EmbeddedResultSet { s: plan.open(mut conn.current_tx)?, sch: plan.schema(), txnum }
+}
+
+pub fn EmbeddedResultSet.next(mut rs: EmbeddedResultSet, mut conn: EmbeddedConnection) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    check_open(rs, conn)?
+    match (try rs.s.next(mut conn.current_tx)) {
+        .Ok(more) => more
+        .Err(e) => fail conn.fail_with(e)
+    }
+}
+
+/// The field name may be in any case.
+pub fn EmbeddedResultSet.get_int(rs: EmbeddedResultSet, mut conn: EmbeddedConnection, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    check_open(rs, conn)?
+    match (try rs.s.get_int(mut conn.current_tx, std.text.lower(fldname))) {
+        .Ok(val) => val
+        .Err(e) => fail conn.fail_with(e)
+    }
+}
+
+/// The field name may be in any case.
+pub fn EmbeddedResultSet.get_string(rs: EmbeddedResultSet, mut conn: EmbeddedConnection, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    check_open(rs, conn)?
+    match move (try rs.s.get_string(mut conn.current_tx, std.text.lower(fldname))) {
+        .Ok(val) => val
+        .Err(e) => fail conn.fail_with(e)
+    }
+}
+
+pub fn EmbeddedResultSet.get_meta_data(rs: EmbeddedResultSet) -> EmbeddedMetaData { EmbeddedMetaData.new(rs.sch) }
+
+/// Closes the scan and commits.
+pub fn EmbeddedResultSet.close(move rs: EmbeddedResultSet, mut conn: EmbeddedConnection) needs { simpledb.System } fails { simpledb.DbError } {
+    if !rs.is_open(conn) { return }
+    rs.s.close(mut conn.current_tx)?
+    conn.commit()?
+}
+
+/// Whether the transaction of the result set is still the current one.
+pub fn EmbeddedResultSet.is_open(rs: EmbeddedResultSet, conn: EmbeddedConnection) -> bool {
+    rs.txnum == conn.transaction_number()
+}
+
+priv fn check_open(rs: EmbeddedResultSet, conn: EmbeddedConnection) fails { simpledb.DbError } {
+    if !rs.is_open(conn) { fail .Sql("the transaction of the result set has ended") }
+}

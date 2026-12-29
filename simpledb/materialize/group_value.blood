@@ -1,0 +1,31 @@
+namespace simpledb.materialize
+
+/// The values of the grouping fields for the current record of a scan.
+pub struct GroupValue {
+    priv vals: Map<str, simpledb.query.Constant>
+}
+
+pub fn GroupValue.new(s: simpledb.query.Scan, fields: [str], mut tx: simpledb.tx.Transaction) -> GroupValue needs { simpledb.System } fails { simpledb.DbError } {
+    let vals: Map<str, simpledb.query.Constant> = Map.new()
+    for fldname in fields { vals.insert(fldname.clone(), s.get_val(mut tx, fldname)?) }
+    GroupValue { vals }
+}
+
+/// The value of a grouping field, or `None`.
+pub fn GroupValue.get_val(gv: GroupValue, fldname: str) -> Option<simpledb.query.Constant> { gv.vals.lookup_str(fldname) }
+
+/// Whether two group values have the same values for the grouping fields.
+pub fn GroupValue.equals(a: GroupValue, b: GroupValue) -> bool {
+    for (fldname, v1) in a.vals.entries() {
+        let same = if b.get_val(fldname) is .Some(v2) { v1 == v2 } else { false }
+        if !same { return false }
+    }
+    true
+}
+
+/// The sum of the hash codes of the values.
+pub fn GroupValue.hash_code(gv: GroupValue) -> i32 {
+    let hashval: i32 = 0
+    for c in gv.vals.values_view() { hashval = std.i32.wrapping_add(hashval, c.hash_code()) }
+    hashval
+}

@@ -1,0 +1,92 @@
+namespace simpledb.metadata
+
+/// Creates tables, saves their metadata in the catalog, and reads it back.
+pub struct TableMgr {
+    priv tcat_layout: simpledb.record.Layout
+    priv fcat_layout: simpledb.record.Layout
+}
+
+/// The largest number of characters a table or field name can have.
+pub const MAX_NAME: i32 = 16
+
+/// If the database is new, creates the two catalog tables `tblcat` and `fldcat`.
+pub fn TableMgr.new(is_new: bool, mut tx: simpledb.tx.Transaction) -> TableMgr needs { simpledb.System } fails { simpledb.DbError } {
+    let tcat_schema = simpledb.record.Schema.new()
+    tcat_schema.add_string_field("tblname", MAX_NAME)
+    tcat_schema.add_int_field("slotsize")
+
+    let fcat_schema = simpledb.record.Schema.new()
+    fcat_schema.add_string_field("tblname", MAX_NAME)
+    fcat_schema.add_string_field("fldname", MAX_NAME)
+    fcat_schema.add_int_field("type")
+    fcat_schema.add_int_field("length")
+    fcat_schema.add_int_field("offset")
+
+    let tm = TableMgr {
+        tcat_layout: simpledb.record.Layout.new(tcat_schema)?
+        fcat_layout: simpledb.record.Layout.new(fcat_schema)?
+    }
+    if is_new {
+        tm.create_table("tblcat", tcat_schema, mut tx)?
+        tm.create_table("fldcat", fcat_schema, mut tx)?
+    }
+    tm
+}
+
+/// Creates a table with the given name and schema.
+///
+/// Java accepts a table whose records cannot be stored, and then hangs. This fails instead.
+pub fn TableMgr.create_table(tm: TableMgr, tblname: str, sch: simpledb.record.Schema, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    let layout = simpledb.record.Layout.new(sch)?
+    if !layout.fits(tx.block_size()) {
+        fail simpledb.DbError.runtime("a record of table $tblname does not fit into a block")
+    }
+    // insert one record into tblcat
+    let tcat = simpledb.record.TableScan.new(mut tx, "tblcat", tm.tcat_layout)?
+    tcat.insert(mut tx)?
+    tcat.set_string(mut tx, "tblname", tblname)?
+    tcat.set_int(mut tx, "slotsize", layout.slot_size())?
+    tcat.close(mut tx)?
+
+    // insert a record into fldcat for each field
+    let fcat = simpledb.record.TableScan.new(mut tx, "fldcat", tm.fcat_layout)?
+    for fldname in sch.fields() {
+        fcat.insert(mut tx)?
+        fcat.set_string(mut tx, "tblname", tblname)?
+        fcat.set_string(mut tx, "fldname", fldname)?
+        fcat.set_int(mut tx, "type", sch.field_type(fldname)?)?
+        fcat.set_int(mut tx, "length", sch.length(fldname)?)?
+        fcat.set_int(mut tx, "offset", layout.offset(fldname)?)?
+    }
+    fcat.close(mut tx)?
+}
+
+/// The layout of a table according to the catalog. For an unknown table it has no fields and the
+/// slot size -1, as in Java.
+pub fn TableMgr.get_layout(tm: TableMgr, tblname: str, mut tx: simpledb.tx.Transaction) -> simpledb.record.Layout needs { simpledb.System } fails { simpledb.DbError } {
+    let size: i32 = -1
+    let tcat = simpledb.record.TableScan.new(mut tx, "tblcat", tm.tcat_layout)?
+    while tcat.next(mut tx)? {
+        if tcat.get_string(mut tx, "tblname")? == tblname {
+            size = tcat.get_int(mut tx, "slotsize")?
+            break
+        }
+    }
+    tcat.close(mut tx)?
+
+    let sch = simpledb.record.Schema.new()
+    let offsets: Map<str, i32> = Map.new()
+    let fcat = simpledb.record.TableScan.new(mut tx, "fldcat", tm.fcat_layout)?
+    while fcat.next(mut tx)? {
+        if fcat.get_string(mut tx, "tblname")? == tblname {
+            let fldname = fcat.get_string(mut tx, "fldname")?
+            let fldtype = fcat.get_int(mut tx, "type")?
+            let fldlen = fcat.get_int(mut tx, "length")?
+            let offset = fcat.get_int(mut tx, "offset")?
+            sch.add_field(fldname, fldtype, fldlen)
+            offsets.insert(move fldname, offset)
+        }
+    }
+    fcat.close(mut tx)?
+    simpledb.record.Layout.from_catalog(move sch, move offsets, size)
+}

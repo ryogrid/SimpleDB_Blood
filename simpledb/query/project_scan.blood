@@ -1,0 +1,45 @@
+namespace simpledb.query
+
+/// The relational algebra operator *project*. Passes everything on to the underlying scan, but
+/// knows only the fields in its list.
+pub struct ProjectScan {
+    priv s: Scan
+    priv fieldlist: Vec<str>
+}
+
+pub fn ProjectScan.new(move s: Scan, fieldlist: [str]) -> ProjectScan {
+    ProjectScan { s, fieldlist: fieldlist.to_vec() }
+}
+
+pub fn ProjectScan.before_first(mut ps: ProjectScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ps.s.before_first(mut tx)?
+}
+
+pub fn ProjectScan.next(mut ps: ProjectScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    ps.s.next(mut tx)?
+}
+
+pub fn ProjectScan.get_int(ps: ProjectScan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    check_field(ps, fldname)?
+    ps.s.get_int(mut tx, fldname)?
+}
+
+pub fn ProjectScan.get_string(ps: ProjectScan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    check_field(ps, fldname)?
+    ps.s.get_string(mut tx, fldname)?
+}
+
+pub fn ProjectScan.get_val(ps: ProjectScan, mut tx: simpledb.tx.Transaction, fldname: str) -> Constant needs { simpledb.System } fails { simpledb.DbError } {
+    check_field(ps, fldname)?
+    ps.s.get_val(mut tx, fldname)?
+}
+
+pub fn ProjectScan.has_field(ps: ProjectScan, fldname: str) -> bool { ps.fieldlist.contains(fldname) }
+
+pub fn ProjectScan.close(mut ps: ProjectScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ps.s.close(mut tx)?
+}
+
+priv fn check_field(ps: ProjectScan, fldname: str) fails { simpledb.DbError } {
+    if !ps.has_field(fldname) { fail simpledb.DbError.runtime("field $fldname not found.") }
+}

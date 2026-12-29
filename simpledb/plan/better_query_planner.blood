@@ -1,0 +1,17 @@
+namespace simpledb.plan
+
+/// Like the basic query planner, but tries both orders for each product and takes the cheaper one.
+@derive(Copy)
+pub struct BetterQueryPlanner {}
+
+pub fn BetterQueryPlanner.create_plan(data: simpledb.parse.QueryData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> Plan needs { simpledb.System } fails { simpledb.DbError } {
+    plan_nested(data, true, 0, mdm, mut tx)?
+}
+
+priv fn better_product(p: Plan, nextplan: Plan, tx: simpledb.tx.Transaction) -> Plan fails { simpledb.DbError } {
+    let choice1 = ProductPlan.new(nextplan.clone(), p.clone())?
+    let choice2 = ProductPlan.new(p.clone(), nextplan.clone())?
+    let cost1 = choice1.blocks_accessed(tx)?
+    let cost2 = choice2.blocks_accessed(tx)?
+    .Product(Box.new(if cost1 < cost2 { move choice1 } else { move choice2 }))
+}

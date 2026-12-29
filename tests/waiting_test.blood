@@ -1,0 +1,102 @@
+/// Lock and buffer waits, in virtual time.
+namespace tests.waiting
+
+priv const SECOND: u64 = 1000000000
+
+priv fn block(n: i32) -> simpledb.file.BlockId { simpledb.file.BlockId.new("data", n) }
+
+test "a lock request gives up after 10 seconds" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        let db = simpledb.server.SimpleDB.new_basic("testdb", 400, 8)?
+        defer simpledb.server.SimpleDB.close(move db)
+        let tx1 = db.new_tx()?
+        defer simpledb.tx.Transaction.close(move tx1)
+        let tx2 = db.new_tx()?
+        defer simpledb.tx.Transaction.close(move tx2)
+        tx1.pin(block(0))?
+        tx2.pin(block(0))?
+        tx1.set_int(block(0), 0, 1, true)?
+        let start = std.sys.Clock.now()
+        assert (try tx2.get_int(block(0), 0)) is .Err(.LockAbort)
+        let waited = std.sys.Clock.now() - start
+        assert waited >= 10 * SECOND && waited < 11 * SECOND
+        tx1.commit()?
+        assert tx2.get_int(block(0), 0)? == 1
+    }
+}
+
+test "a buffer request gives up after 10 seconds" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        let db = simpledb.server.SimpleDB.new_basic("testdb", 400, 2)?
+        defer simpledb.server.SimpleDB.close(move db)
+        let bm = db.buffer_mgr()
+        let b = bm.pin(block(0))?
+        let _ = bm.pin(block(1))?
+        let start = std.sys.Clock.now()
+        assert (try bm.pin(block(2))) is .Err(.BufferAbort)
+        let waited = std.sys.Clock.now() - start
+        assert waited >= 10 * SECOND && waited < 11 * SECOND
+        bm.unpin(b)
+        assert bm.pin(block(2))? == b
+    }
+}
+
+/// A transaction that holds a lock on block 0.
+priv fn locking(db: simpledb.server.SimpleDB, exclusive: bool) -> simpledb.tx.Transaction needs { simpledb.System } fails { simpledb.DbError } {
+    let tx = db.new_tx()?
+    errdefer simpledb.tx.Transaction.close(move tx)
+    tx.pin(block(0))?
+    if exclusive {
+        tx.set_int(block(0), 0, 1, true)?
+    } else {
+        let _ = tx.get_int(block(0), 0)?
+    }
+    tx
+}
+
+/// Lets `tx` ask for an exclusive lock on block 0 while a task rolls back `other` after 3 seconds.
+/// Returns how long `tx` waited.
+priv fn while_waiting(move other: simpledb.tx.Transaction, mut tx: simpledb.tx.Transaction) -> u64 needs { simpledb.System, std.tasks.Tasks } fails { simpledb.DbError } {
+    let handover = std.sync.Channel.new<simpledb.tx.Transaction>(1)
+    defer std.sync.Channel.close_drain(move handover) { move t => t.close() }
+    match move handover.send(move other) {
+        .Ok(_) => ()
+        .Err(.Closed(back)) | .Err(.Full(back)) => back.close()
+    }
+    let start = std.sys.Clock.now()
+    scope {
+        let t: std.tasks.Task<(), std.tasks.NoError> = fork {
+            let _ = try std.tasks.sleep(std.time.millis(3000))
+            if (try handover.recv()) is .Ok(other) { other.close() }
+        }
+        let done = try tx.set_int(block(0), 0, 7, true)
+        std.tasks.Task.join_ok(move t)
+        done?
+    }
+    std.sys.Clock.now() - start
+}
+
+test "a waiting transaction gets the lock as soon as it is free" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        let db = simpledb.server.SimpleDB.new_basic("testdb", 400, 8)?
+        defer simpledb.server.SimpleDB.close(move db)
+        let tx = db.new_tx()?
+        defer simpledb.tx.Transaction.close(move tx)
+        tx.pin(block(0))?
+        let waited = while_waiting(locking(db, true)?, mut tx)?
+        assert waited >= 3 * SECOND && waited < 4 * SECOND
+        assert tx.get_int(block(0), 0)? == 7
+    }
+}
+
+/// In Java, the last other reader does not wake the waiting transaction, which sleeps on.
+test "a transaction can upgrade its lock as soon as the other readers have left" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.tasks.Tasks.Deterministic, std.tasks.SimClock } {
+        let db = simpledb.server.SimpleDB.new_basic("testdb", 400, 8)?
+        defer simpledb.server.SimpleDB.close(move db)
+        let tx = locking(db, false)?
+        defer simpledb.tx.Transaction.close(move tx)
+        let waited = while_waiting(locking(db, false)?, mut tx)?
+        assert waited >= 3 * SECOND && waited < 4 * SECOND
+    }
+}

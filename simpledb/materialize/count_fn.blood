@@ -1,0 +1,17 @@
+namespace simpledb.materialize
+
+/// The *count* aggregation function. SimpleDB has no null values, so it counts all records.
+pub struct CountFn {
+    priv fldname: str
+    priv count: i32
+}
+
+pub fn CountFn.new(fldname: str) -> CountFn { CountFn { fldname: fldname.clone(), count: 0 } }
+
+pub fn CountFn.process_first(mut c: CountFn) { c.count = 1 }
+
+pub fn CountFn.process_next(mut c: CountFn) { c.count += 1 }
+
+pub fn CountFn.field_name(c: CountFn) -> str { "countof${c.fldname}" }
+
+pub fn CountFn.value(c: CountFn) -> simpledb.query.Constant { .Int(c.count) }

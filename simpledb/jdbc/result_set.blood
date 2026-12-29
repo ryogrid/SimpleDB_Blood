@@ -1,0 +1,91 @@
+namespace simpledb.jdbc
+
+/// The result of a query, in the place of `java.sql.ResultSet` and `ResultSetAdapter`. Every call takes
+/// the connection it came from.
+///
+/// It is usable until it is closed or its transaction ends, whichever comes first.
+pub enum ResultSet {
+    Embedded(Box<simpledb.jdbc.embedded.EmbeddedResultSet>)
+    Network(simpledb.jdbc.network.NetworkResultSet)
+}
+
+/// Moves to the next record. Returns `false` if there is none.
+pub fn ResultSet.next(mut rs: ResultSet, mut conn: Connection) -> bool needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    match move conn {
+        .Embedded(c) => {
+            defer { conn = .Embedded(move c) }
+            match move rs {
+                .Embedded(r) => {
+                    defer { rs = .Embedded(move r) }
+                    let m = r.view_of_mut()
+                    m[0].next(mut c)?
+                }
+                other => {
+                    defer { rs = move other }
+                    fail foreign()
+                }
+            }
+        }
+        .Network(c) => {
+            defer { conn = .Network(move c) }
+            if rs is .Network(r) { r.next(mut c)? } else { fail foreign() }
+        }
+    }
+}
+
+/// The value of an integer field. The field name may be in any case.
+pub fn ResultSet.get_int(rs: ResultSet, mut conn: Connection, fldname: str) -> i32 needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    match move conn {
+        .Embedded(c) => {
+            defer { conn = .Embedded(move c) }
+            if rs is .Embedded(r) { r.view().get_int(mut c, fldname)? } else { fail foreign() }
+        }
+        .Network(c) => {
+            defer { conn = .Network(move c) }
+            if rs is .Network(r) { r.get_int(mut c, fldname)? } else { fail foreign() }
+        }
+    }
+}
+
+/// The value of a string field. The field name may be in any case.
+pub fn ResultSet.get_string(rs: ResultSet, mut conn: Connection, fldname: str) -> str needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    match move conn {
+        .Embedded(c) => {
+            defer { conn = .Embedded(move c) }
+            if rs is .Embedded(r) { r.view().get_string(mut c, fldname)? } else { fail foreign() }
+        }
+        .Network(c) => {
+            defer { conn = .Network(move c) }
+            if rs is .Network(r) { r.get_string(mut c, fldname)? } else { fail foreign() }
+        }
+    }
+}
+
+/// The names, types and sizes of the columns.
+pub fn ResultSet.get_meta_data(rs: ResultSet, mut conn: Connection) -> ResultSetMetaData needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    match move conn {
+        .Embedded(c) => {
+            defer { conn = .Embedded(move c) }
+            if rs is .Embedded(r) { .Embedded(r.view().get_meta_data()) } else { fail foreign() }
+        }
+        .Network(c) => {
+            defer { conn = .Network(move c) }
+            if rs is .Network(r) { .Network(r.get_meta_data(mut c)?) } else { fail foreign() }
+        }
+    }
+}
+
+/// Closes the result set and commits the current transaction. Does nothing if the transaction of the
+/// result set has already ended.
+pub fn ResultSet.close(move rs: ResultSet, mut conn: Connection) needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    match move conn {
+        .Embedded(c) => {
+            defer { conn = .Embedded(move c) }
+            if move rs is .Embedded(r) { r.take().close(mut c)? } else { fail foreign() }
+        }
+        .Network(c) => {
+            defer { conn = .Network(move c) }
+            if rs is .Network(r) { r.close(mut c)? } else { fail foreign() }
+        }
+    }
+}

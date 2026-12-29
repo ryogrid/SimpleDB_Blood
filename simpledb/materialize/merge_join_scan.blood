@@ -1,0 +1,75 @@
+namespace simpledb.materialize
+
+/// The output of a *mergejoin* of two sorted scans.
+pub struct MergeJoinScan {
+    priv s1: simpledb.query.Scan
+    priv s2: SortScan
+    priv fldname1: str
+    priv fldname2: str
+    /// The join value of the current group, if any.
+    priv joinval: Option<simpledb.query.Constant>
+}
+
+pub fn MergeJoinScan.new(move s1: simpledb.query.Scan, move s2: SortScan, fldname1: str, fldname2: str, mut tx: simpledb.tx.Transaction) -> MergeJoinScan needs { simpledb.System } fails { simpledb.DbError } {
+    let s = MergeJoinScan { s1, s2, fldname1: fldname1.clone(), fldname2: fldname2.clone(), joinval: .None }
+    s.before_first(mut tx)?
+    s
+}
+
+pub fn MergeJoinScan.close(mut s: MergeJoinScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    s.s1.close(mut tx)?
+    s.s2.close(mut tx)?
+}
+
+pub fn MergeJoinScan.before_first(mut s: MergeJoinScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    s.s1.before_first(mut tx)?
+    s.s2.before_first(mut tx)?
+    s.joinval = .None
+}
+
+/// Moves to the next pair with equal join values.
+///
+/// If the next right record has the current join value, moves there. Otherwise, if the next left
+/// record has it, returns to the first right record that has it. Otherwise, moves the scan with the
+/// lower value on until the values match.
+///
+/// In Java the first call always fails, because it compares with a null join value.
+pub fn MergeJoinScan.next(mut s: MergeJoinScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    let hasmore2 = s.s2.next(mut tx)?
+    if s.joinval is .Some(v) && hasmore2 && s.s2.get_val(mut tx, s.fldname2)? == v { return true }
+    let hasmore1 = s.s1.next(mut tx)?
+    if s.joinval is .Some(v) && hasmore1 && s.s1.get_val(mut tx, s.fldname1)? == v {
+        s.s2.restore_position(mut tx)?
+        return true
+    }
+    while hasmore1 && hasmore2 {
+        let v1 = s.s1.get_val(mut tx, s.fldname1)?
+        let v2 = s.s2.get_val(mut tx, s.fldname2)?
+        match v1.compare_to(v2)? {
+            .Less => { hasmore1 = s.s1.next(mut tx)? }
+            .Greater => { hasmore2 = s.s2.next(mut tx)? }
+            .Equal => {
+                s.s2.save_position()?
+                s.joinval = .Some(move v2)
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub fn MergeJoinScan.get_int(s: MergeJoinScan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    if s.s1.has_field(fldname) { s.s1.get_int(mut tx, fldname)? } else { s.s2.get_int(mut tx, fldname)? }
+}
+
+pub fn MergeJoinScan.get_string(s: MergeJoinScan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    if s.s1.has_field(fldname) { s.s1.get_string(mut tx, fldname)? } else { s.s2.get_string(mut tx, fldname)? }
+}
+
+pub fn MergeJoinScan.get_val(s: MergeJoinScan, mut tx: simpledb.tx.Transaction, fldname: str) -> simpledb.query.Constant needs { simpledb.System } fails { simpledb.DbError } {
+    if s.s1.has_field(fldname) { s.s1.get_val(mut tx, fldname)? } else { s.s2.get_val(mut tx, fldname)? }
+}
+
+pub fn MergeJoinScan.has_field(s: MergeJoinScan, fldname: str) -> bool {
+    s.s1.has_field(fldname) || s.s2.has_field(fldname)
+}

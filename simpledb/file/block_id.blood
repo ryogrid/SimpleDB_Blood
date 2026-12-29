@@ -1,0 +1,22 @@
+namespace simpledb.file
+
+/// A disk block: a file name and a block number in that file.
+@derive(Eq, Hash)
+pub struct BlockId {
+    priv filename: str
+    priv blknum: i32
+}
+
+pub fn BlockId.new(filename: str, blknum: i32) -> BlockId {
+    BlockId { filename: filename.clone(), blknum }
+}
+
+pub fn BlockId.file_name(b: BlockId) -> str { b.filename.clone() }
+
+pub fn BlockId.number(b: BlockId) -> i32 { b.blknum }
+
+impl Show for BlockId {
+    fn show(b: Self, mut s: str) {
+        s.push("[file ${b.filename}, block ${b.blknum}]")
+    }
+}

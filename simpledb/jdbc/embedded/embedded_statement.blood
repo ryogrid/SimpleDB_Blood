@@ -1,0 +1,37 @@
+namespace simpledb.jdbc.embedded
+
+/// A statement of an embedded connection. Java keeps a reference to the connection; here every call
+/// takes it.
+@derive(Copy)
+pub struct EmbeddedStatement {
+    priv planner: simpledb.plan.Planner
+}
+
+pub fn EmbeddedStatement.new(planner: simpledb.plan.Planner) -> EmbeddedStatement { EmbeddedStatement { planner } }
+
+/// Executes a query. If it fails, rolls back the current transaction.
+pub fn EmbeddedStatement.execute_query(st: EmbeddedStatement, mut conn: EmbeddedConnection, qry: str) -> EmbeddedResultSet needs { simpledb.System } fails { simpledb.DbError } {
+    match move (try open_query(st, mut conn, qry)) {
+        .Ok(rs) => rs
+        .Err(e) => fail conn.fail_with(e)
+    }
+}
+
+/// Executes an update statement and commits. If it fails, rolls back the current transaction.
+pub fn EmbeddedStatement.execute_update(st: EmbeddedStatement, mut conn: EmbeddedConnection, cmd: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    match (try update_and_commit(st, mut conn, cmd)) {
+        .Ok(result) => result
+        .Err(e) => fail conn.fail_with(e)
+    }
+}
+
+priv fn open_query(st: EmbeddedStatement, mut conn: EmbeddedConnection, qry: str) -> EmbeddedResultSet needs { simpledb.System } fails { simpledb.DbError } {
+    let pln = conn.create_query_plan(st.planner, qry)?
+    EmbeddedResultSet.new(pln, mut conn)?
+}
+
+priv fn update_and_commit(st: EmbeddedStatement, mut conn: EmbeddedConnection, cmd: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let result = conn.execute_update(st.planner, cmd)?
+    conn.commit()?
+    result
+}

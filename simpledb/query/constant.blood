@@ -1,0 +1,51 @@
+namespace simpledb.query
+
+/// A value stored in the database.
+///
+/// The derived `==` is Java's `equals`: values of different types are simply not equal.
+@derive(Eq)
+pub enum Constant {
+    Int(i32)
+    Str(str)
+}
+
+/// The integer. Java fails with a `NullPointerException` if the constant is a string.
+pub fn Constant.as_int(c: Constant) -> i32 fails { simpledb.DbError } {
+    match c {
+        .Int(n) => n
+        .Str(s) => fail simpledb.DbError.null_pointer("'$s' is not an integer")
+    }
+}
+
+/// The string. Java returns null for an integer, which fails as soon as it is stored.
+pub fn Constant.as_string(c: Constant) -> str fails { simpledb.DbError } {
+    match c {
+        .Str(s) => s.clone()
+        .Int(n) => fail simpledb.DbError.null_pointer("$n is not a string")
+    }
+}
+
+/// Fails for two constants of different types.
+pub fn Constant.compare_to(a: Constant, b: Constant) -> Ordering fails { simpledb.DbError } {
+    match a {
+        .Int(x) => x.cmp(b.as_int()?)
+        .Str(x) => simpledb.java.compare(x, b.as_string()?)
+    }
+}
+
+/// Java's hash code, which decides the bucket in a static hash index.
+pub fn Constant.hash_code(c: Constant) -> i32 {
+    match c {
+        .Int(n) => n
+        .Str(s) => simpledb.java.hash_code(s)
+    }
+}
+
+impl Show for Constant {
+    fn show(c: Self, mut s: str) {
+        match c {
+            .Int(n) => s.push("$n")
+            .Str(x) => s.push(x)
+        }
+    }
+}

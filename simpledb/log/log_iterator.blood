@@ -1,0 +1,40 @@
+namespace simpledb.log
+
+/// Moves through the records of the log file in reverse order.
+///
+/// It works on its own copy of the block. The functions take the `FileMgr` that Java's iterator
+/// keeps a reference to.
+pub struct LogIterator {
+    priv blk: simpledb.file.BlockId
+    priv p: simpledb.file.Page
+    priv currentpos: i32
+}
+
+/// Creates an iterator positioned after the last log record.
+pub fn LogIterator.new(fm: simpledb.file.FileMgr, move blk: simpledb.file.BlockId) -> LogIterator needs { std.sys.Fs } fails { simpledb.DbError } {
+    let it = LogIterator { blk, p: simpledb.file.Page.new(fm.block_size()), currentpos: 0 }
+    move_to_block(mut it, fm)?
+    it
+}
+
+/// Whether there is an earlier log record.
+pub fn LogIterator.has_next(it: LogIterator, fm: simpledb.file.FileMgr) -> bool {
+    it.currentpos < fm.block_size() || it.blk.number() > 0
+}
+
+/// Moves to the next earlier record, in the previous block if this one has no more, and returns it.
+pub fn LogIterator.next(mut it: LogIterator, fm: simpledb.file.FileMgr) -> Vec<u8> needs { std.sys.Fs } fails { simpledb.DbError } {
+    if it.currentpos == fm.block_size() {
+        it.blk = simpledb.file.BlockId.new(it.blk.file_name(), it.blk.number() - 1)
+        move_to_block(mut it, fm)?
+    }
+    let rec = it.p.get_bytes(it.currentpos)?
+    it.currentpos += simpledb.file.INT_BYTES + rec.len().to_i32()
+    rec
+}
+
+/// Reads the iterator's block and goes to its first record, which is the most recent one.
+priv fn move_to_block(mut it: LogIterator, fm: simpledb.file.FileMgr) needs { std.sys.Fs } fails { simpledb.DbError } {
+    fm.read(it.blk, mut it.p)?
+    it.currentpos = it.p.get_int(0)?
+}

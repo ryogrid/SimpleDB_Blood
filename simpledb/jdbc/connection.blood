@@ -1,0 +1,32 @@
+namespace simpledb.jdbc
+
+/// A connection to a database, in the place of `java.sql.Connection` and `ConnectionAdapter`.
+///
+/// It is linear: the compiler makes sure that a program closes it.
+pub linear enum Connection {
+    Embedded(simpledb.jdbc.embedded.EmbeddedConnection)
+    Network(simpledb.jdbc.network.NetworkConnection)
+}
+
+pub fn Connection.create_statement(conn: Connection) -> Statement {
+    match conn {
+        .Embedded(c) => .Embedded(c.create_statement())
+        .Network(c) => .Network(c.create_statement())
+    }
+}
+
+/// Commits the current transaction and closes the connection.
+pub fn Connection.close(move conn: Connection) needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    match move conn {
+        .Embedded(c) => c.close()?
+        .Network(c) => c.close()?
+    }
+}
+
+/// Closes the connection after work that may have failed, and reports the first failure. This is what
+/// Java's try-with-resources does.
+pub fn Connection.close_after(move conn: Connection, move done: Result<(), simpledb.DbError>) needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let closed = try conn.close()
+    done?
+    closed?
+}

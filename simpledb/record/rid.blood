@@ -1,0 +1,18 @@
+namespace simpledb.record
+
+/// The identifier of a record in a file: the block number and the slot in that block.
+@derive(Copy, Eq)
+pub struct RID {
+    priv blknum: i32
+    priv slot: i32
+}
+
+pub fn RID.new(blknum: i32, slot: i32) -> RID { RID { blknum, slot } }
+
+pub fn RID.block_number(r: RID) -> i32 { r.blknum }
+
+pub fn RID.slot(r: RID) -> i32 { r.slot }
+
+impl Show for RID {
+    fn show(r: Self, mut s: str) { s.push("[${r.blknum}, ${r.slot}]") }
+}

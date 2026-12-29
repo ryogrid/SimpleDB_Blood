@@ -1,0 +1,101 @@
+/// An SQL interpreter. It asks for the URL of a database, then executes one statement per line until
+/// a line starts with `exit`.
+///
+/// `jdbc:simpledb:studentdb` opens the embedded database `studentdb`, and `jdbc:simpledb://localhost`
+/// connects to a server.
+namespace simpleclient.simple_ij
+
+pub fn main() needs { simpledb.jdbc.Client } {
+    let sc = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: 1048576 })
+    simpledb.println("Connect> ")
+    let s = next_line(mut sc) ?? return
+    let d: simpledb.jdbc.Driver = if s.contains("//") { .Network } else { .Embedded }
+    if (try run(d, s, mut sc)) is .Err(e) { std.sys.Stdio.eprintln(e.to_text()) }
+}
+
+priv fn run(d: simpledb.jdbc.Driver, url: str, mut sc: std.io.StdinLineReader) needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let conn = d.connect(url)?
+    let stmt = conn.create_statement()
+    simpledb.print("\nSQL> ")
+    while next_line(mut sc) is .Some(line) {
+        // process one line of input
+        let cmd = line.trim()
+        if cmd.starts_with("exit") {
+            break
+        } else if cmd.starts_with("select") {
+            do_query(stmt, mut conn, cmd)
+        } else {
+            do_update(stmt, mut conn, cmd)
+        }
+        simpledb.print("\nSQL> ")
+    }
+    conn.close()?
+}
+
+priv fn do_query(stmt: simpledb.jdbc.Statement, mut conn: simpledb.jdbc.Connection, cmd: str) needs { simpledb.jdbc.Client } {
+    let done = try {
+        let rs = stmt.execute_query(mut conn, cmd)?
+        let printed = try print_records(mut rs, mut conn)
+        // As in Java's try-with-resources, a failure while closing counts only if nothing failed
+        // before.
+        let closed = try rs.close(mut conn)
+        printed?
+        closed?
+    }
+    if done is .Err(e) { print_exception(e) }
+}
+
+priv fn print_records(mut rs: simpledb.jdbc.ResultSet, mut conn: simpledb.jdbc.Connection) needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let md = rs.get_meta_data(mut conn)?
+    let numcols = md.get_column_count()
+
+    // print header
+    let totalwidth: i32 = 0
+    for i in 1..numcols + 1 {
+        let width = md.get_column_display_size(i)?
+        totalwidth += width
+        simpledb.print(pad(md.get_column_name(i)?, width))
+    }
+    simpledb.println("")
+    simpledb.println("-".repeat(totalwidth.to_u64()))
+
+    // print records
+    while rs.next(mut conn)? {
+        for i in 1..numcols + 1 {
+            let fldname = md.get_column_name(i)?
+            let text = if md.get_column_type(i)? == simpledb.record.INTEGER {
+                "${rs.get_int(mut conn, fldname)?}"
+            } else {
+                rs.get_string(mut conn, fldname)?
+            }
+            simpledb.print(pad(text, md.get_column_display_size(i)?))
+        }
+        simpledb.println("")
+    }
+}
+
+priv fn do_update(stmt: simpledb.jdbc.Statement, mut conn: simpledb.jdbc.Connection, cmd: str) needs { simpledb.jdbc.Client } {
+    match (try stmt.execute_update(mut conn, cmd)) {
+        .Ok(howmany) => simpledb.println("$howmany records processed")
+        .Err(e) => print_exception(e)
+    }
+}
+
+/// The message of an `SQLException` is the text of its cause.
+priv fn print_exception(e: simpledb.DbError) needs { std.sys.Stdio } {
+    let message = if e is .Sql(m) { m.clone() } else { e.to_text() }
+    simpledb.println("SQL Exception: $message")
+}
+
+/// `String.format("%" + width + "s", s)`
+priv fn pad(s: str, width: i32) -> str {
+    let missing = width - simpledb.java.length(s)
+    if missing <= 0 { return s.clone() }
+    "${" ".repeat(missing.to_u64())}$s"
+}
+
+/// The next line of the input, or `None` at its end or if it cannot be read.
+priv fn next_line(mut sc: std.io.StdinLineReader) -> Option<str> needs { std.sys.Stdio } {
+    let line: Option<Option<str>> = try sc.next_line()
+    line ?? .None
+}

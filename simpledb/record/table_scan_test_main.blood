@@ -1,0 +1,51 @@
+/// Fills a table, deletes some of the records, and prints the others.
+namespace simpledb.record.table_scan_test
+
+pub fn main() needs { simpledb.System, std.sys.Random } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("tabletest", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+
+    let sch = simpledb.record.Schema.new()
+    sch.add_int_field("A")
+    sch.add_string_field("B", 9)
+    let layout = simpledb.record.Layout.new(sch)?
+    for fldname in layout.schema().fields() {
+        simpledb.println("$fldname has offset ${layout.offset(fldname)?}")
+    }
+
+    simpledb.println("Filling the table with 50 random records.")
+    let ts = simpledb.record.TableScan.new(mut tx, "T", layout)?
+    for _ in 0..50 {
+        ts.insert(mut tx)?
+        let n = simpledb.java.random_int(50)?
+        ts.set_int(mut tx, "A", n)?
+        ts.set_string(mut tx, "B", "rec$n")?
+        simpledb.println("inserting into slot ${ts.get_rid()}: {$n, rec$n}")
+    }
+
+    simpledb.println("Deleting these records, whose A-values are less than 25.")
+    let count: i32 = 0
+    ts.before_first(mut tx)?
+    while ts.next(mut tx)? {
+        let a = ts.get_int(mut tx, "A")?
+        let b = ts.get_string(mut tx, "B")?
+        if a < 25 {
+            count += 1
+            simpledb.println("slot ${ts.get_rid()}: {$a, $b}")
+            ts.delete(mut tx)?
+        }
+    }
+    simpledb.println("$count values under 10 were deleted.\n")
+
+    simpledb.println("Here are the remaining records.")
+    ts.before_first(mut tx)?
+    while ts.next(mut tx)? {
+        let a = ts.get_int(mut tx, "A")?
+        let b = ts.get_string(mut tx, "B")?
+        simpledb.println("slot ${ts.get_rid()}: {$a, $b}")
+    }
+    ts.close(mut tx)?
+    tx.commit()?
+}

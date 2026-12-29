@@ -1,0 +1,23 @@
+/// Queries and updates the database `studentdb` through the planner.
+namespace simpledb.plan.planner_student_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("studentdb")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let planner = db.planner()
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+
+    // part 1: Process a query
+    let p = planner.create_query_plan("select sname, gradyear from student", db.md_mgr()?, mut tx)?
+    let s = p.open(mut tx)?
+    while s.next(mut tx)? {
+        simpledb.println("${s.get_string(mut tx, "sname")?} ${s.get_int(mut tx, "gradyear")?}")
+    }
+    s.close(mut tx)?
+
+    // part 2: Process an update command
+    let num = planner.execute_update("delete from STUDENT where MajorId = 30", db.md_mgr()?, mut tx)?
+    simpledb.println("$num students were deleted")
+    tx.commit()?
+}

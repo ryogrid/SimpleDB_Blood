@@ -1,0 +1,104 @@
+namespace simpledb.index.btree
+
+/// A B-tree leaf block, positioned for one search key. Its flag is the number of its first overflow
+/// block, or -1. Overflow blocks hold records with the same value as the leaf's first record.
+pub struct BTreeLeaf {
+    priv layout: simpledb.record.Layout
+    priv searchkey: simpledb.query.Constant
+    priv contents: BTPage
+    priv currentslot: i32
+    priv filename: str
+}
+
+/// Opens the block and goes before the first record with the search key.
+pub fn BTreeLeaf.new(mut tx: simpledb.tx.Transaction, blk: simpledb.file.BlockId, layout: simpledb.record.Layout, searchkey: simpledb.query.Constant) -> BTreeLeaf needs { simpledb.System } fails { simpledb.DbError } {
+    let contents = BTPage.new(mut tx, blk, layout)?
+    let currentslot = contents.find_slot_before(mut tx, searchkey)?
+    BTreeLeaf { layout: layout.clone(), searchkey: searchkey.clone(), contents, currentslot, filename: blk.file_name() }
+}
+
+pub fn BTreeLeaf.close(mut l: BTreeLeaf, mut tx: simpledb.tx.Transaction) fails { simpledb.DbError } {
+    l.contents.close(mut tx)?
+}
+
+/// Moves to the next record with the search key.
+pub fn BTreeLeaf.next(mut l: BTreeLeaf, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    l.currentslot += 1
+    if l.currentslot < l.contents.get_num_recs(mut tx)?
+        && l.contents.get_data_val(mut tx, l.currentslot)? == l.searchkey {
+        true
+    } else {
+        try_overflow(mut l, mut tx)?
+    }
+}
+
+pub fn BTreeLeaf.get_data_rid(l: BTreeLeaf, mut tx: simpledb.tx.Transaction) -> simpledb.record.RID needs { simpledb.System } fails { simpledb.DbError } {
+    l.contents.get_data_rid(mut tx, l.currentslot)?
+}
+
+/// Deletes the record with the search key and this RID.
+pub fn BTreeLeaf.delete(mut l: BTreeLeaf, mut tx: simpledb.tx.Transaction, datarid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
+    while l.next(mut tx)? {
+        if l.get_data_rid(mut tx)? == datarid {
+            l.contents.delete(mut tx, l.currentslot)?
+            return
+        }
+    }
+}
+
+/// Inserts a record with the search key and this RID. If the block splits, returns the directory
+/// entry for the new block.
+///
+/// If the records of the block all have the same value, the block does not split but gets an
+/// overflow block. If the block already has one and the new value is smaller, the block's contents
+/// move to a new block, and only the new record stays.
+pub fn BTreeLeaf.insert(mut l: BTreeLeaf, mut tx: simpledb.tx.Transaction, datarid: simpledb.record.RID) -> Option<DirEntry> needs { simpledb.System } fails { simpledb.DbError } {
+    if l.contents.get_flag(mut tx)? >= 0
+        && l.contents.get_data_val(mut tx, 0)?.compare_to(l.searchkey)? == .Greater {
+        let firstval = l.contents.get_data_val(mut tx, 0)?
+        let flag = l.contents.get_flag(mut tx)?
+        let newblk = l.contents.split(mut tx, 0, flag)?
+        l.currentslot = 0
+        l.contents.set_flag(mut tx, -1)?
+        l.contents.insert_leaf(mut tx, l.currentslot, l.searchkey, datarid)?
+        return .Some(DirEntry.new(move firstval, newblk.number()))
+    }
+
+    l.currentslot += 1
+    l.contents.insert_leaf(mut tx, l.currentslot, l.searchkey, datarid)?
+    if !l.contents.is_full(mut tx)? { return .None }
+
+    // The page is full, so split it.
+    let firstkey = l.contents.get_data_val(mut tx, 0)?
+    let numrecs = l.contents.get_num_recs(mut tx)?
+    let lastkey = l.contents.get_data_val(mut tx, numrecs - 1)?
+    if lastkey == firstkey {
+        // Create an overflow block to hold all but the first record.
+        let flag = l.contents.get_flag(mut tx)?
+        let newblk = l.contents.split(mut tx, 1, flag)?
+        l.contents.set_flag(mut tx, newblk.number())?
+        return .None
+    }
+    let splitpos = numrecs / 2
+    let splitkey = l.contents.get_data_val(mut tx, splitpos)?
+    if splitkey == firstkey {
+        // Move right, looking for the next key.
+        while l.contents.get_data_val(mut tx, splitpos)? == splitkey { splitpos += 1 }
+        splitkey = l.contents.get_data_val(mut tx, splitpos)?
+    } else {
+        // Move left, looking for the first entry that has that key.
+        while l.contents.get_data_val(mut tx, splitpos - 1)? == splitkey { splitpos -= 1 }
+    }
+    let newblk = l.contents.split(mut tx, splitpos, -1)?
+    .Some(DirEntry.new(move splitkey, newblk.number()))
+}
+
+priv fn try_overflow(mut l: BTreeLeaf, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    let firstkey = l.contents.get_data_val(mut tx, 0)?
+    let flag = l.contents.get_flag(mut tx)?
+    if l.searchkey != firstkey || flag < 0 { return false }
+    l.contents.close(mut tx)?
+    l.contents = BTPage.new(mut tx, simpledb.file.BlockId.new(l.filename, flag), l.layout)?
+    l.currentslot = 0
+    true
+}

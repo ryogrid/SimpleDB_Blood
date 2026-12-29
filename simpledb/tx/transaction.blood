@@ -1,0 +1,166 @@
+namespace simpledb.tx
+
+/// Transaction management for clients: all changes are serializable, recoverable, and generally
+/// satisfy the ACID properties.
+///
+/// In Java every scan, page and plan keeps a reference to its transaction. In Blood a transaction
+/// has one owner, and whoever touches pages takes it as `mut tx`.
+///
+/// End a transaction with `commit` or `rollback`, and give its handles back with `close`.
+pub linear struct Transaction {
+    priv recovery_mgr: simpledb.tx.recovery.RecoveryMgr
+    priv concur_mgr: simpledb.tx.concurrency.ConcurrencyMgr
+    priv bm: simpledb.buffer.BufferMgr
+    priv fm: simpledb.file.FileMgr
+    priv lm: simpledb.log.LogMgr
+    priv statics: TxStatics
+    priv txnum: i32
+    priv mybuffers: BufferList
+    priv finished: bool
+}
+
+/// The block number whose lock protects the length of a file.
+priv const END_OF_FILE: i32 = -1
+
+/// Starts a transaction and writes its start record to the log.
+pub fn Transaction.new(fm: simpledb.file.FileMgr, lm: simpledb.log.LogMgr, bm: simpledb.buffer.BufferMgr, statics: TxStatics) -> Transaction needs { std.sys.Fs } fails { simpledb.DbError } {
+    let txnum = statics.next_tx_number()
+    let recovery_mgr = simpledb.tx.recovery.RecoveryMgr.new(txnum, lm)?
+    Transaction {
+        recovery_mgr,
+        concur_mgr: simpledb.tx.concurrency.ConcurrencyMgr.new(),
+        bm: bm.share(),
+        fm: fm.share(),
+        lm: lm.share(),
+        statics: statics.share(),
+        txnum,
+        mybuffers: BufferList.new(),
+        finished: false,
+    }
+}
+
+/// Writes all modified buffers and a commit record to disk, then releases the locks and pins.
+pub fn Transaction.commit(mut tx: Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    tx.recovery_mgr.commit(tx.lm, tx.bm)?
+    simpledb.println("transaction ${tx.txnum} committed")
+    tx.release()
+}
+
+/// Undoes the transaction's changes, writes a rollback record, and releases the locks and pins.
+///
+/// Undo needs a free buffer, so the pins go first. Java keeps them until the end, and then cannot
+/// roll back a transaction that has used up the buffers.
+///
+/// If undo fails, the log gets no rollback record, so that the next recovery completes the undo.
+/// The locks and pins are released in any case.
+pub fn Transaction.rollback(mut tx: Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    tx.mybuffers.unpin_all(tx.bm)
+    let done = try simpledb.tx.recovery.RecoveryMgr.rollback(mut tx)
+    if done is .Ok(_) { simpledb.println("transaction ${tx.txnum} rolled back") }
+    tx.release()
+    done?
+}
+
+/// Flushes the transaction's buffers, then rolls back every unfinished transaction in the log.
+/// Runs at start-up, before user transactions begin.
+pub fn Transaction.recover(mut tx: Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    tx.bm.flush_all(tx.txnum)?
+    simpledb.tx.recovery.RecoveryMgr.recover(mut tx)?
+}
+
+/// Pins the block. The transaction manages the buffer for the caller.
+pub fn Transaction.pin(mut tx: Transaction, blk: simpledb.file.BlockId) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    tx.mybuffers.pin(tx.bm, blk)?
+}
+
+pub fn Transaction.unpin(mut tx: Transaction, blk: simpledb.file.BlockId) fails { simpledb.DbError } {
+    tx.mybuffers.unpin(tx.bm, blk)?
+}
+
+/// Reads an integer from a pinned block, under a shared lock.
+pub fn Transaction.get_int(mut tx: Transaction, blk: simpledb.file.BlockId, offset: i32) -> i32 needs { std.sys.Clock } fails { simpledb.DbError } {
+    tx.concur_mgr.s_lock(tx.statics.locktbl, blk)?
+    let buff = tx.mybuffers.get_buffer(blk)?
+    tx.bm.get_int(buff, offset)?
+}
+
+/// Reads a string from a pinned block, under a shared lock.
+pub fn Transaction.get_string(mut tx: Transaction, blk: simpledb.file.BlockId, offset: i32) -> str needs { std.sys.Clock } fails { simpledb.DbError } {
+    tx.concur_mgr.s_lock(tx.statics.locktbl, blk)?
+    let buff = tx.mybuffers.get_buffer(blk)?
+    tx.bm.get_string(buff, offset)?
+}
+
+/// Stores an integer in a pinned block, under an exclusive lock. With `ok_to_log`, writes the old
+/// value to the log first.
+pub fn Transaction.set_int(mut tx: Transaction, blk: simpledb.file.BlockId, offset: i32, val: i32, ok_to_log: bool) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    tx.concur_mgr.x_lock(tx.statics.locktbl, blk)?
+    let buff = tx.mybuffers.get_buffer(blk)?
+    let lsn: i32 = if ok_to_log { tx.recovery_mgr.set_int(tx.lm, tx.bm, buff, offset)? } else { -1 }
+    tx.bm.set_int(buff, offset, val)?
+    tx.bm.set_modified(buff, tx.txnum, lsn)
+}
+
+/// Stores a string in a pinned block, under an exclusive lock. With `ok_to_log`, writes the old
+/// value to the log first.
+pub fn Transaction.set_string(mut tx: Transaction, blk: simpledb.file.BlockId, offset: i32, val: str, ok_to_log: bool) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    tx.concur_mgr.x_lock(tx.statics.locktbl, blk)?
+    let buff = tx.mybuffers.get_buffer(blk)?
+    let lsn: i32 = if ok_to_log { tx.recovery_mgr.set_string(tx.lm, tx.bm, buff, offset)? } else { -1 }
+    tx.bm.set_string(buff, offset, val)?
+    tx.bm.set_modified(buff, tx.txnum, lsn)
+}
+
+/// The number of blocks in the file, under a shared lock on its end.
+pub fn Transaction.size(mut tx: Transaction, filename: str) -> i32 needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    tx.concur_mgr.s_lock(tx.statics.locktbl, simpledb.file.BlockId.new(filename, END_OF_FILE))?
+    tx.fm.length(filename)?
+}
+
+/// Appends a block to the file, under an exclusive lock on its end.
+pub fn Transaction.append(mut tx: Transaction, filename: str) -> simpledb.file.BlockId needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    tx.concur_mgr.x_lock(tx.statics.locktbl, simpledb.file.BlockId.new(filename, END_OF_FILE))?
+    tx.fm.append(filename)?
+}
+
+pub fn Transaction.block_size(tx: Transaction) -> i32 { tx.fm.block_size() }
+
+pub fn Transaction.available_buffs(tx: Transaction) -> i32 { tx.bm.available() }
+
+/// The transaction's number.
+pub fn Transaction.number(tx: Transaction) -> i32 { tx.txnum }
+
+/// The number for the next temporary table.
+pub fn Transaction.next_table_number(tx: Transaction) -> i32 { tx.statics.next_table_number() }
+
+/// The log, for `RecoveryMgr`.
+pub fn Transaction.log_mgr(tx: Transaction) -> view simpledb.log.LogMgr { tx.lm }
+
+/// The buffer pool, for `RecoveryMgr`.
+pub fn Transaction.buffer_mgr(tx: Transaction) -> view simpledb.buffer.BufferMgr { tx.bm }
+
+/// Ends the object's life. If the transaction is still active, rolls it back first. A failing
+/// rollback leaves the undo to the next recovery.
+pub fn Transaction.close(move tx: Transaction) needs { simpledb.System } {
+    if !tx.finished {
+        if (try tx.rollback()) is .Err(e) { std.sys.Stdio.eprintln("rollback of transaction ${tx.txnum} failed: ${e.to_text()}") }
+    }
+    tx.abandon()
+}
+
+/// Ends the object's life without finishing the transaction, as if the program had crashed: no
+/// log record, no undo. Only the locks and pins held in memory are released.
+pub fn Transaction.abandon(move tx: Transaction) needs { std.sys.Fs } {
+    tx.release()
+    let Transaction { recovery_mgr: _, concur_mgr: _, bm, fm, lm, statics, txnum: _, mybuffers: _, finished: _ } = move tx
+    bm.close()
+    lm.close()
+    fm.close()
+    statics.close()
+}
+
+priv fn Transaction.release(mut tx: Transaction) {
+    tx.concur_mgr.release(tx.statics.locktbl)
+    tx.mybuffers.unpin_all(tx.bm)
+    tx.finished = true
+}

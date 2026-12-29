@@ -1,0 +1,79 @@
+namespace simpledb.jdbc.embedded
+
+/// A connection to a database inside the program. It always has a current transaction.
+pub linear struct EmbeddedConnection {
+    priv db: simpledb.server.SimpleDB
+    priv current_tx: simpledb.tx.Transaction
+}
+
+/// Takes over the database handle, and starts the first transaction.
+pub fn EmbeddedConnection.new(move db: simpledb.server.SimpleDB) -> EmbeddedConnection needs { simpledb.System } fails { simpledb.DbError } {
+    errdefer simpledb.server.SimpleDB.close(move db)
+    let current_tx = db.new_tx()?
+    EmbeddedConnection { db, current_tx }
+}
+
+pub fn EmbeddedConnection.create_statement(conn: EmbeddedConnection) -> EmbeddedStatement {
+    EmbeddedStatement.new(conn.db.planner())
+}
+
+/// Commits the current transaction, and gives up the database.
+pub fn EmbeddedConnection.close(move conn: EmbeddedConnection) needs { simpledb.System } fails { simpledb.DbError } {
+    defer EmbeddedConnection.abort(move conn)
+    conn.finish()?
+}
+
+/// Gives up the connection without a commit. The current transaction is rolled back if it is still
+/// active.
+pub fn EmbeddedConnection.abort(move conn: EmbeddedConnection) needs { simpledb.System } {
+    let EmbeddedConnection { db, current_tx } = move conn
+    current_tx.close()
+    db.close()
+}
+
+/// Commits the current transaction and begins a new one.
+pub fn EmbeddedConnection.commit(mut conn: EmbeddedConnection) needs { simpledb.System } fails { simpledb.DbError } {
+    conn.current_tx.commit()?
+    renew(mut conn)?
+}
+
+/// Rolls back the current transaction and begins a new one.
+pub fn EmbeddedConnection.rollback(mut conn: EmbeddedConnection) needs { simpledb.System } fails { simpledb.DbError } {
+    let done = try conn.current_tx.rollback()
+    renew(mut conn)?
+    done?
+}
+
+/// Plans a query in the current transaction.
+pub fn EmbeddedConnection.create_query_plan(mut conn: EmbeddedConnection, planner: simpledb.plan.Planner, qry: str) -> simpledb.plan.Plan needs { simpledb.System } fails { simpledb.DbError } {
+    planner.create_query_plan(qry, conn.db.md_mgr()?, mut conn.current_tx)?
+}
+
+/// Executes an update statement in the current transaction, without a commit.
+pub fn EmbeddedConnection.execute_update(mut conn: EmbeddedConnection, planner: simpledb.plan.Planner, cmd: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    planner.execute_update(cmd, conn.db.md_mgr()?, mut conn.current_tx)?
+}
+
+/// The number of the current transaction.
+pub fn EmbeddedConnection.transaction_number(conn: EmbeddedConnection) -> i32 { conn.current_tx.number() }
+
+/// Commits the current transaction without beginning a new one. Only `close` or `abort` may follow.
+pub fn EmbeddedConnection.finish(mut conn: EmbeddedConnection) needs { simpledb.System } fails { simpledb.DbError } {
+    if (try conn.current_tx.commit()) is .Err(e) { fail sql_error(e) }
+}
+
+/// `new SQLException(e)`: its message is the text of the cause.
+pub fn sql_error(e: simpledb.DbError) -> simpledb.DbError { .Sql(e.to_text()) }
+
+/// What the statement and result set functions do when something fails: roll back, and wrap the
+/// cause.
+pub fn EmbeddedConnection.fail_with(mut conn: EmbeddedConnection, e: simpledb.DbError) -> simpledb.DbError needs { simpledb.System } {
+    if (try conn.rollback()) is .Err(e2) { std.sys.Stdio.eprintln("rollback failed: ${e2.to_text()}") }
+    sql_error(e)
+}
+
+priv fn renew(mut conn: EmbeddedConnection) needs { simpledb.System } fails { simpledb.DbError } {
+    let next = conn.db.new_tx()?
+    let old = std.mem.replace(mut conn.current_tx, move next)
+    old.close()
+}

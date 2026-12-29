@@ -1,0 +1,22 @@
+/// Writes a block to a file and reads it back.
+namespace simpledb.file.file_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("filetest", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let fm = db.file_mgr()
+    let blk = simpledb.file.BlockId.new("testfile", 2)
+    let pos1: i32 = 88
+
+    let p1 = simpledb.file.Page.new(fm.block_size())
+    p1.set_string(pos1, "abcdefghijklm")?
+    let size = simpledb.file.Page.max_length(13)
+    let pos2 = pos1 + size
+    p1.set_int(pos2, 345)?
+    fm.write(blk, p1)?
+
+    let p2 = simpledb.file.Page.new(fm.block_size())
+    fm.read(blk, mut p2)?
+    simpledb.println("offset $pos2 contains ${p2.get_int(pos2)?}")
+    simpledb.println("offset $pos1 contains ${p2.get_string(pos1)?}")
+}

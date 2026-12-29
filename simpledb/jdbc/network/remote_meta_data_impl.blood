@@ -1,0 +1,19 @@
+namespace simpledb.jdbc.network
+
+/// The server side of a result set's metadata.
+pub struct RemoteMetaDataImpl {
+    priv md: simpledb.jdbc.embedded.EmbeddedMetaData
+}
+
+pub fn RemoteMetaDataImpl.new(move md: simpledb.jdbc.embedded.EmbeddedMetaData) -> RemoteMetaDataImpl { RemoteMetaDataImpl { md } }
+
+/// Writes the number of columns, and for each its name, type and display size.
+pub fn RemoteMetaDataImpl.put(r: RemoteMetaDataImpl, mut m: Message) fails { simpledb.DbError } {
+    let count = r.md.get_column_count()
+    m.put_int(count)
+    for column in 1..count + 1 {
+        m.put_string(r.md.get_column_name(column)?)
+        m.put_int(r.md.get_column_type(column)?)
+        m.put_int(r.md.get_column_display_size(column)?)
+    }
+}

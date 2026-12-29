@@ -1,0 +1,80 @@
+namespace simpledb.metadata
+
+/// Keeps statistics about each table. They are not stored in the database: they are calculated
+/// when the system starts, and again after every 100 requests.
+pub linear struct StatMgr {
+    priv tbl_mgr: TableMgr
+    priv state: std.sync.Shared<std.sync.Mutex<StatState>>
+}
+
+priv struct StatState {
+    tablestats: Map<str, StatInfo>
+    numcalls: i32
+}
+
+pub fn StatMgr.new(tbl_mgr: TableMgr, mut tx: simpledb.tx.Transaction) -> StatMgr needs { simpledb.System } fails { simpledb.DbError } {
+    let sm = StatMgr {
+        tbl_mgr: tbl_mgr.clone()
+        state: std.sync.Shared.new_mutex(StatState { tablestats: Map.new(), numcalls: 0 })
+    }
+    errdefer StatMgr.close(move sm)
+    refresh_statistics(sm, mut tx)?
+    sm
+}
+
+pub fn StatMgr.share(sm: StatMgr) -> StatMgr {
+    StatMgr { tbl_mgr: sm.tbl_mgr.clone(), state: sm.state.share() }
+}
+
+pub fn StatMgr.close(move sm: StatMgr) {
+    let StatMgr { tbl_mgr: _, state } = move sm
+    std.sync.Shared.release_mutex(move state)
+}
+
+/// The statistics of a table.
+///
+/// The tables are scanned without holding the mutex, because a scan may wait for a lock. In Java
+/// such a wait stops every other thread that needs statistics.
+pub fn StatMgr.get_stat_info(sm: StatMgr, tblname: str, layout: simpledb.record.Layout, mut tx: simpledb.tx.Transaction) -> StatInfo needs { simpledb.System } fails { simpledb.DbError } {
+    let refresh = sm.state.with_mutex { mut s =>
+        s.numcalls += 1
+        s.numcalls > 100
+    }
+    if refresh { refresh_statistics(sm, mut tx)? }
+    let known = sm.state.with_mutex { mut s => s.tablestats.lookup_str(tblname) }
+    if known is .Some(si) { return si }
+    let si = calc_table_stats(tblname, layout, mut tx)?
+    put(sm, tblname, si)
+    si
+}
+
+priv fn refresh_statistics(sm: StatMgr, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    sm.state.with_mutex { mut s =>
+        s.tablestats = Map.new()
+        s.numcalls = 0
+    }
+    let tcatlayout = sm.tbl_mgr.get_layout("tblcat", mut tx)?
+    let tcat = simpledb.record.TableScan.new(mut tx, "tblcat", tcatlayout)?
+    while tcat.next(mut tx)? {
+        let tblname = tcat.get_string(mut tx, "tblname")?
+        let layout = sm.tbl_mgr.get_layout(tblname, mut tx)?
+        put(sm, tblname, calc_table_stats(tblname, layout, mut tx)?)
+    }
+    tcat.close(mut tx)?
+}
+
+priv fn put(sm: StatMgr, tblname: str, si: StatInfo) {
+    sm.state.with_mutex { mut s => s.tablestats.insert(tblname.clone(), si) }
+}
+
+priv fn calc_table_stats(tblname: str, layout: simpledb.record.Layout, mut tx: simpledb.tx.Transaction) -> StatInfo needs { simpledb.System } fails { simpledb.DbError } {
+    let num_recs: i32 = 0
+    let numblocks: i32 = 0
+    let ts = simpledb.record.TableScan.new(mut tx, tblname, layout)?
+    while ts.next(mut tx)? {
+        num_recs += 1
+        numblocks = ts.get_rid().block_number() + 1
+    }
+    ts.close(mut tx)?
+    StatInfo.new(numblocks, num_recs)
+}

@@ -1,0 +1,42 @@
+namespace simpledb.tx.concurrency
+
+/// The locks one transaction holds. It asks the lock table only for locks it doesn't have yet.
+///
+/// The table is static in Java. Here the transaction passes it in.
+pub struct ConcurrencyMgr {
+    priv locks: Map<simpledb.file.BlockId, LockKind>
+}
+
+@derive(Copy, Eq)
+pub enum LockKind { S, X }
+
+pub fn ConcurrencyMgr.new() -> ConcurrencyMgr {
+    ConcurrencyMgr { locks: Map.new() }
+}
+
+/// Obtains a shared lock on the block, if the transaction has no lock on it.
+pub fn ConcurrencyMgr.s_lock(mut cm: ConcurrencyMgr, locktbl: LockTable, blk: simpledb.file.BlockId) needs { std.sys.Clock } fails { simpledb.DbError } {
+    if !cm.locks.contains(blk) {
+        locktbl.s_lock(blk)?
+        cm.locks.insert(blk.clone(), .S)
+    }
+}
+
+/// Obtains an exclusive lock on the block, by way of a shared one.
+pub fn ConcurrencyMgr.x_lock(mut cm: ConcurrencyMgr, locktbl: LockTable, blk: simpledb.file.BlockId) needs { std.sys.Clock } fails { simpledb.DbError } {
+    if !has_x_lock(cm, blk) {
+        cm.s_lock(locktbl, blk)?
+        locktbl.x_lock(blk)?
+        cm.locks.insert(blk.clone(), .X)
+    }
+}
+
+/// Releases all locks.
+pub fn ConcurrencyMgr.release(mut cm: ConcurrencyMgr, locktbl: LockTable) {
+    for blk in cm.locks.keys_view() { locktbl.unlock(blk) }
+    cm.locks.clear()
+}
+
+priv fn has_x_lock(cm: ConcurrencyMgr, blk: simpledb.file.BlockId) -> bool {
+    cm.locks.lookup(blk) is .Some(.X)
+}

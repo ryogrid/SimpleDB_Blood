@@ -1,0 +1,55 @@
+namespace simpledb.tx.recovery
+
+/// The log record for a change of an integer. It holds the old value.
+pub struct SetIntRecord {
+    priv txnum: i32
+    priv blk: simpledb.file.BlockId
+    priv offset: i32
+    priv val: i32
+}
+
+pub fn SetIntRecord.from_page(p: simpledb.file.Page) -> SetIntRecord fails { simpledb.DbError } {
+    let tpos = simpledb.file.INT_BYTES
+    let txnum = p.get_int(tpos)?
+    let fpos = tpos + simpledb.file.INT_BYTES
+    let filename = p.get_string(fpos)?
+    let bpos = fpos + simpledb.file.Page.max_length(simpledb.java.length(filename))
+    let blk = simpledb.file.BlockId.new(filename, p.get_int(bpos)?)
+    let opos = bpos + simpledb.file.INT_BYTES
+    let offset = p.get_int(opos)?
+    let vpos = opos + simpledb.file.INT_BYTES
+    SetIntRecord { txnum, blk, offset, val: p.get_int(vpos)? }
+}
+
+pub fn SetIntRecord.op(_r: SetIntRecord) -> i32 { SETINT }
+
+pub fn SetIntRecord.tx_number(r: SetIntRecord) -> i32 { r.txnum }
+
+pub fn SetIntRecord.to_text(r: SetIntRecord) -> str {
+    "<SETINT ${r.txnum} ${r.blk} ${r.offset} ${r.val}>"
+}
+
+/// Puts the old value back. The undo itself is not logged.
+pub fn SetIntRecord.undo(r: SetIntRecord, mut tx: simpledb.tx.Transaction) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    tx.pin(r.blk)?
+    tx.set_int(r.blk, r.offset, r.val, false)?
+    tx.unpin(r.blk)?
+}
+
+/// Appends a record to the log: the operator, the transaction number, the block, the offset in the
+/// block, and the value at that offset. Returns its LSN.
+pub fn SetIntRecord.write_to_log(lm: simpledb.log.LogMgr, txnum: i32, blk: simpledb.file.BlockId, offset: i32, val: i32) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
+    let tpos = simpledb.file.INT_BYTES
+    let fpos = tpos + simpledb.file.INT_BYTES
+    let bpos = fpos + simpledb.file.Page.max_length(simpledb.java.length(blk.file_name()))
+    let opos = bpos + simpledb.file.INT_BYTES
+    let vpos = opos + simpledb.file.INT_BYTES
+    let p = simpledb.file.Page.new(vpos + simpledb.file.INT_BYTES)
+    p.set_int(0, SETINT)?
+    p.set_int(tpos, txnum)?
+    p.set_string(fpos, blk.file_name())?
+    p.set_int(bpos, blk.number())?
+    p.set_int(opos, offset)?
+    p.set_int(vpos, val)?
+    lm.append(p.into_bytes())?
+}

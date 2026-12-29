@@ -1,0 +1,57 @@
+namespace simpledb.metadata
+
+/// Creates indexes and finds the indexes of a table.
+pub struct IndexMgr {
+    priv layout: simpledb.record.Layout
+    priv tblmgr: TableMgr
+    priv kind: simpledb.index.IndexKind
+}
+
+/// If the database is new, creates the catalog table `idxcat`.
+pub fn IndexMgr.new(isnew: bool, tblmgr: TableMgr, kind: simpledb.index.IndexKind, mut tx: simpledb.tx.Transaction) -> IndexMgr needs { simpledb.System } fails { simpledb.DbError } {
+    if isnew {
+        let sch = simpledb.record.Schema.new()
+        sch.add_string_field("indexname", MAX_NAME)
+        sch.add_string_field("tablename", MAX_NAME)
+        sch.add_string_field("fieldname", MAX_NAME)
+        tblmgr.create_table("idxcat", sch, mut tx)?
+    }
+    IndexMgr { layout: tblmgr.get_layout("idxcat", mut tx)?, tblmgr: tblmgr.clone(), kind }
+}
+
+/// Records an index in the catalog. As in Java, existing records of the table are not indexed.
+pub fn IndexMgr.create_index(im: IndexMgr, idxname: str, tblname: str, fldname: str, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    let ts = simpledb.record.TableScan.new(mut tx, "idxcat", im.layout)?
+    ts.insert(mut tx)?
+    ts.set_string(mut tx, "indexname", idxname)?
+    ts.set_string(mut tx, "tablename", tblname)?
+    ts.set_string(mut tx, "fieldname", fldname)?
+    ts.close(mut tx)?
+}
+
+/// The indexes of a table by the name of the indexed field. If a field has several, the last one
+/// counts.
+///
+/// A Blood `Map` iterates in insertion order. The entries are inserted in the order in which a Java
+/// `HashMap` would return them, because the planners use the first index that fits.
+pub fn IndexMgr.get_index_info(im: IndexMgr, tblname: str, statmgr: StatMgr, mut tx: simpledb.tx.Transaction) -> Map<str, IndexInfo> needs { simpledb.System } fails { simpledb.DbError } {
+    let found: Map<str, IndexInfo> = Map.new()
+    let ts = simpledb.record.TableScan.new(mut tx, "idxcat", im.layout)?
+    while ts.next(mut tx)? {
+        if ts.get_string(mut tx, "tablename")? == tblname {
+            let idxname = ts.get_string(mut tx, "indexname")?
+            let fldname = ts.get_string(mut tx, "fieldname")?
+            let tbl_layout = im.tblmgr.get_layout(tblname, mut tx)?
+            let tblsi = statmgr.get_stat_info(tblname, tbl_layout, mut tx)?
+            let ii = IndexInfo.new(idxname, fldname, tbl_layout.schema(), im.kind, tblsi)?
+            found.insert(move fldname, move ii)
+        }
+    }
+    ts.close(mut tx)?
+
+    let result: Map<str, IndexInfo> = Map.new()
+    for fldname in simpledb.java.hash_map_order(found.keys_view()) {
+        if found.lookup_str(fldname) is .Some(ii) { result.insert(fldname.clone(), move ii) }
+    }
+    result
+}

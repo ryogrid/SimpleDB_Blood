@@ -1,0 +1,43 @@
+namespace simpledb.jdbc.network
+
+/// The client side of a result set's metadata. Columns are numbered from 1.
+pub struct NetworkMetaData {
+    priv columns: Vec<Column>
+}
+
+priv struct Column {
+    name: str
+    column_type: i32
+    display_size: i32
+}
+
+/// Reads what `RemoteMetaDataImpl.put` wrote.
+pub fn NetworkMetaData.from_message(mut m: Message) -> NetworkMetaData fails { simpledb.DbError } {
+    let columns: Vec<Column> = []
+    for _ in 0..m.get_int()? {
+        columns.push(Column { name: m.get_string()?, column_type: m.get_int()?, display_size: m.get_int()? })
+    }
+    NetworkMetaData { columns }
+}
+
+pub fn NetworkMetaData.get_column_count(md: NetworkMetaData) -> i32 { md.columns.len().to_i32() }
+
+pub fn NetworkMetaData.get_column_name(md: NetworkMetaData, column: i32) -> str fails { simpledb.DbError } {
+    md.columns[index(md, column)?].name.clone()
+}
+
+pub fn NetworkMetaData.get_column_type(md: NetworkMetaData, column: i32) -> i32 fails { simpledb.DbError } {
+    md.columns[index(md, column)?].column_type
+}
+
+pub fn NetworkMetaData.get_column_display_size(md: NetworkMetaData, column: i32) -> i32 fails { simpledb.DbError } {
+    md.columns[index(md, column)?].display_size
+}
+
+priv fn index(md: NetworkMetaData, column: i32) -> u64 fails { simpledb.DbError } {
+    let count = md.get_column_count()
+    if column < 1 || column > count {
+        fail .Runtime("java.lang.IndexOutOfBoundsException: Index ${std.i32.wrapping_sub(column, 1)} out of bounds for length $count")
+    }
+    (column - 1).to_u64()
+}

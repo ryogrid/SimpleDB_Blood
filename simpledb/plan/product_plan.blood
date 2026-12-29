@@ -1,0 +1,37 @@
+namespace simpledb.plan
+
+/// The plan of a *product*.
+pub struct ProductPlan {
+    priv p1: Plan
+    priv p2: Plan
+    priv schema: simpledb.record.Schema
+}
+
+pub fn ProductPlan.new(move p1: Plan, move p2: Plan) -> ProductPlan fails { simpledb.DbError } {
+    let schema = simpledb.record.Schema.new()
+    schema.add_all(p1.schema())?
+    schema.add_all(p2.schema())?
+    ProductPlan { p1, p2, schema }
+}
+
+pub fn ProductPlan.open(pp: ProductPlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    let s1 = pp.p1.open(mut tx)?
+    let s2 = pp.p2.open(mut tx)?
+    .Product(Box.new(simpledb.query.ProductScan.new(move s1, move s2, mut tx)?))
+}
+
+/// B(p1) + R(p1) * B(p2)
+pub fn ProductPlan.blocks_accessed(pp: ProductPlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } {
+    let inner = std.i32.wrapping_mul(pp.p1.records_output()?, pp.p2.blocks_accessed(tx)?)
+    std.i32.wrapping_add(pp.p1.blocks_accessed(tx)?, inner)
+}
+
+pub fn ProductPlan.records_output(pp: ProductPlan) -> i32 fails { simpledb.DbError } {
+    std.i32.wrapping_mul(pp.p1.records_output()?, pp.p2.records_output()?)
+}
+
+pub fn ProductPlan.distinct_values(pp: ProductPlan, fldname: str) -> i32 fails { simpledb.DbError } {
+    if pp.p1.schema().has_field(fldname) { pp.p1.distinct_values(fldname)? } else { pp.p2.distinct_values(fldname)? }
+}
+
+pub fn ProductPlan.schema(pp: ProductPlan) -> simpledb.record.Schema { pp.schema.clone() }

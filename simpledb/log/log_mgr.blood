@@ -1,0 +1,107 @@
+namespace simpledb.log
+
+/// Writes log records into the log file. The tail of the log is kept in a page, which is written
+/// to disk when needed.
+///
+/// A `LogMgr` is a handle, like `FileMgr`.
+pub linear struct LogMgr {
+    priv fm: simpledb.file.FileMgr
+    priv logfile: str
+    priv tail: std.sync.Shared<std.sync.Mutex<LogTail>>
+}
+
+priv struct LogTail {
+    logpage: simpledb.file.Page
+    currentblk: simpledb.file.BlockId
+    latest_lsn: i32
+    last_saved_lsn: i32
+}
+
+/// Creates the manager for the log file, which gets an empty first block if it is new.
+pub fn LogMgr.new(fm: simpledb.file.FileMgr, logfile: str) -> LogMgr needs { std.sys.Fs } fails { simpledb.DbError } {
+    let logpage = simpledb.file.Page.new(fm.block_size())
+    let logsize = fm.length(logfile)?
+    let currentblk = if logsize == 0 {
+        append_new_block(fm, logfile, mut logpage)?
+    } else {
+        let blk = simpledb.file.BlockId.new(logfile, logsize - 1)
+        fm.read(blk, mut logpage)?
+        blk
+    }
+    LogMgr {
+        fm: fm.share(),
+        logfile: logfile.clone(),
+        tail: std.sync.Shared.new_mutex(LogTail { logpage, currentblk, latest_lsn: 0, last_saved_lsn: 0 }),
+    }
+}
+
+/// Another handle on the same log.
+pub fn LogMgr.share(lm: LogMgr) -> LogMgr {
+    LogMgr { fm: lm.fm.share(), logfile: lm.logfile.clone(), tail: lm.tail.share() }
+}
+
+pub fn LogMgr.close(move lm: LogMgr) needs { std.sys.Fs } {
+    let LogMgr { fm, logfile: _, tail } = move lm
+    std.sync.Shared.release_mutex(move tail)
+    fm.close()
+}
+
+/// Ensures that the log record with this LSN, and all earlier ones, have been written to disk.
+pub fn LogMgr.flush(lm: LogMgr, lsn: i32) needs { std.sys.Fs } fails { simpledb.DbError } {
+    lm.tail.with_mutex { mut t =>
+        if lsn >= t.last_saved_lsn { write_tail(lm.fm, mut t)? }
+    }
+}
+
+/// An iterator over the log records, the most recent one first. Read it with [[LogMgr.has_next]]
+/// and [[LogMgr.next]].
+pub fn LogMgr.iterator(lm: LogMgr) -> LogIterator needs { std.sys.Fs } fails { simpledb.DbError } {
+    let blk = lm.tail.with_mutex { mut t =>
+        write_tail(lm.fm, mut t)?
+        t.currentblk.clone()
+    }
+    LogIterator.new(lm.fm, move blk)?
+}
+
+pub fn LogMgr.has_next(lm: LogMgr, it: LogIterator) -> bool { it.has_next(lm.fm) }
+
+pub fn LogMgr.next(lm: LogMgr, mut it: LogIterator) -> Vec<u8> needs { std.sys.Fs } fails { simpledb.DbError } {
+    it.next(lm.fm)?
+}
+
+/// Appends a log record, which is an arbitrary array of bytes, and returns its LSN.
+///
+/// Records are written right to left in the page, each preceded by its size. The start of the page
+/// holds the position of the last-written record (the "boundary"). Storing the records backwards
+/// makes it easy to read them in reverse order.
+pub fn LogMgr.append(lm: LogMgr, logrec: [u8]) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
+    lm.tail.with_mutex { mut t =>
+        let boundary = t.logpage.get_int(0)?
+        let bytesneeded = logrec.len().to_i32() + simpledb.file.INT_BYTES
+        if boundary - bytesneeded < simpledb.file.INT_BYTES {
+            // The record doesn't fit, so move to the next block.
+            write_tail(lm.fm, mut t)?
+            t.currentblk = append_new_block(lm.fm, lm.logfile, mut t.logpage)?
+            boundary = t.logpage.get_int(0)?
+        }
+        let recpos = boundary - bytesneeded
+        t.logpage.set_bytes(recpos, logrec)?
+        t.logpage.set_int(0, recpos)? // the new boundary
+        t.latest_lsn += 1
+        t.latest_lsn
+    }
+}
+
+/// Appends a block to the log file and makes `logpage` its page. As in Java, the page keeps the
+/// bytes of the previous block behind the boundary.
+priv fn append_new_block(fm: simpledb.file.FileMgr, logfile: str, mut logpage: simpledb.file.Page) -> simpledb.file.BlockId needs { std.sys.Fs } fails { simpledb.DbError } {
+    let blk = fm.append(logfile)?
+    logpage.set_int(0, fm.block_size())?
+    fm.write(blk, logpage)?
+    blk
+}
+
+priv fn write_tail(fm: simpledb.file.FileMgr, mut t: LogTail) needs { std.sys.Fs } fails { simpledb.DbError } {
+    fm.write(t.currentblk, t.logpage)?
+    t.last_saved_lsn = t.latest_lsn
+}

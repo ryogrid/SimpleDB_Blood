@@ -1,0 +1,15 @@
+namespace simpledb.parse
+
+/// Data for the SQL *create table* statement.
+pub struct CreateTableData {
+    priv tblname: str
+    priv sch: simpledb.record.Schema
+}
+
+pub fn CreateTableData.new(move tblname: str, move sch: simpledb.record.Schema) -> CreateTableData {
+    CreateTableData { tblname, sch }
+}
+
+pub fn CreateTableData.table_name(d: CreateTableData) -> str { d.tblname.clone() }
+
+pub fn CreateTableData.new_schema(d: CreateTableData) -> view simpledb.record.Schema { d.sch }

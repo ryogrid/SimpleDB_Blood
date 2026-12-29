@@ -1,0 +1,48 @@
+namespace simpledb.jdbc.network
+
+/// The client side of a connection to a server.
+pub linear struct NetworkConnection {
+    priv sock: std.os.Fd
+}
+
+/// Takes over the socket and greets the server.
+pub fn NetworkConnection.new(move sock: std.os.Fd) -> NetworkConnection needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let conn = NetworkConnection { sock }
+    errdefer NetworkConnection.abort(move conn)
+    let m = Message.new(OP_CONNECT)
+    m.put_string(GREETING)
+    let _ = conn.request(m)?
+    conn
+}
+
+pub fn NetworkConnection.create_statement(_conn: NetworkConnection) -> NetworkStatement { NetworkStatement.new() }
+
+/// The server commits the current transaction and ends the connection.
+pub fn NetworkConnection.close(move conn: NetworkConnection) needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    defer NetworkConnection.abort(move conn)
+    let _ = conn.request(Message.new(OP_CLOSE))?
+}
+
+/// Closes the socket. The server then rolls back the current transaction.
+pub fn NetworkConnection.abort(move conn: NetworkConnection) needs { std.sys.Net } {
+    let NetworkConnection { sock } = move conn
+    std.sys.Net.close_quiet(move sock)
+}
+
+/// Sends a request and waits for the reply, which is positioned after its code. A failure on the
+/// server becomes a `.Sql` failure with the same text.
+pub fn NetworkConnection.request(mut conn: NetworkConnection, m: Message) -> Message needs { std.sys.Net } fails { simpledb.DbError } {
+    match move (try exchange(conn, m)) {
+        .Ok(reply) => {
+            let code = reply.get_int()?
+            if code != REPLY_OK { fail .Sql(reply.get_string()?) }
+            reply
+        }
+        .Err(e) => fail .Sql(e.to_text())
+    }
+}
+
+priv fn exchange(conn: NetworkConnection, m: Message) -> Message needs { std.sys.Net } fails { simpledb.DbError } {
+    m.send(conn.sock)?
+    Message.receive(conn.sock)? ?? fail connection_error("connection closed")
+}

@@ -1,0 +1,83 @@
+namespace simpledb.tx.recovery
+
+/// The recovery manager. Each transaction has its own.
+///
+/// Java's class refers to its transaction, the log and the buffers. Here the transaction owns
+/// them, so `rollback` and `recover` take the transaction, and the rest take the parts they use.
+@derive(Copy)
+pub struct RecoveryMgr {
+    priv txnum: i32
+}
+
+/// Creates the manager of a transaction and writes the start record.
+pub fn RecoveryMgr.new(txnum: i32, lm: simpledb.log.LogMgr) -> RecoveryMgr needs { std.sys.Fs } fails { simpledb.DbError } {
+    let _ = StartRecord.write_to_log(lm, txnum)?
+    RecoveryMgr { txnum }
+}
+
+/// Writes the transaction's buffers and a commit record to disk.
+pub fn RecoveryMgr.commit(rm: RecoveryMgr, lm: simpledb.log.LogMgr, bm: simpledb.buffer.BufferMgr) needs { std.sys.Fs } fails { simpledb.DbError } {
+    bm.flush_all(rm.txnum)?
+    let lsn = CommitRecord.write_to_log(lm, rm.txnum)?
+    lm.flush(lsn)?
+}
+
+/// Undoes the transaction's changes, then writes its buffers and a rollback record to disk.
+pub fn RecoveryMgr.rollback(mut tx: simpledb.tx.Transaction) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    do_rollback(mut tx)?
+    tx.buffer_mgr().flush_all(tx.number())?
+    let lsn = RollbackRecord.write_to_log(tx.log_mgr(), tx.number())?
+    tx.log_mgr().flush(lsn)?
+}
+
+/// Undoes the changes of all unfinished transactions in the log, then writes a quiescent
+/// checkpoint record.
+pub fn RecoveryMgr.recover(mut tx: simpledb.tx.Transaction) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    do_recover(mut tx)?
+    tx.buffer_mgr().flush_all(tx.number())?
+    let lsn = CheckpointRecord.write_to_log(tx.log_mgr())?
+    tx.log_mgr().flush(lsn)?
+}
+
+/// Logs the old value of an integer that is about to change. Returns the LSN.
+pub fn RecoveryMgr.set_int(rm: RecoveryMgr, lm: simpledb.log.LogMgr, bm: simpledb.buffer.BufferMgr, buff: u64, offset: i32) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
+    let oldval = bm.get_int(buff, offset)?
+    let .Some(blk) = bm.block(buff) else { fail simpledb.DbError.null_pointer("the buffer holds no block") }
+    SetIntRecord.write_to_log(lm, rm.txnum, blk, offset, oldval)?
+}
+
+/// Logs the old value of a string that is about to change. Returns the LSN.
+pub fn RecoveryMgr.set_string(rm: RecoveryMgr, lm: simpledb.log.LogMgr, bm: simpledb.buffer.BufferMgr, buff: u64, offset: i32) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
+    let oldval = bm.get_string(buff, offset)?
+    let .Some(blk) = bm.block(buff) else { fail simpledb.DbError.null_pointer("the buffer holds no block") }
+    SetStringRecord.write_to_log(lm, rm.txnum, blk, offset, oldval)?
+}
+
+/// Goes back through the log and undoes the transaction's records, up to its start record.
+priv fn do_rollback(mut tx: simpledb.tx.Transaction) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    let iter = tx.log_mgr().iterator()?
+    while tx.log_mgr().has_next(iter) {
+        let rec = LogRecord.create_log_record(tx.log_mgr().next(mut iter)?)?
+        if rec.tx_number() == tx.number() {
+            if rec.op() == START { return }
+            rec.undo(mut tx)?
+        }
+    }
+}
+
+/// Goes back through the log and undoes every record of an unfinished transaction, up to a
+/// quiescent checkpoint or the start of the log.
+priv fn do_recover(mut tx: simpledb.tx.Transaction) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    let finished_txs: Vec<i32> = []
+    let iter = tx.log_mgr().iterator()?
+    while tx.log_mgr().has_next(iter) {
+        let rec = LogRecord.create_log_record(tx.log_mgr().next(mut iter)?)?
+        let op = rec.op()
+        if op == CHECKPOINT { return }
+        if op == COMMIT || op == ROLLBACK {
+            finished_txs.push(rec.tx_number())
+        } else if !finished_txs.contains(rec.tx_number()) {
+            rec.undo(mut tx)?
+        }
+    }
+}

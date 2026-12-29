@@ -1,0 +1,63 @@
+namespace simpledb.index.query
+
+/// The indexed join operation: for each left record, uses the index to find the right records.
+pub struct IndexJoinScan {
+    priv lhs: simpledb.query.Scan
+    priv idx: simpledb.index.Index
+    priv joinfield: str
+    priv rhs: simpledb.record.TableScan
+}
+
+/// `joinfield` is the field of the left scan that supplies the search keys.
+pub fn IndexJoinScan.new(move lhs: simpledb.query.Scan, move idx: simpledb.index.Index, joinfield: str, move rhs: simpledb.record.TableScan, mut tx: simpledb.tx.Transaction) -> IndexJoinScan needs { simpledb.System } fails { simpledb.DbError } {
+    let s = IndexJoinScan { lhs, idx, joinfield: joinfield.clone(), rhs }
+    s.before_first(mut tx)?
+    s
+}
+
+/// Goes to the first left record, and before the first right record that matches it.
+///
+/// As in Java, it does not notice when the left scan is empty.
+pub fn IndexJoinScan.before_first(mut s: IndexJoinScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    s.lhs.before_first(mut tx)?
+    let _ = s.lhs.next(mut tx)?
+    reset_index(mut s, mut tx)?
+}
+
+/// Moves to the next matching right record, or else to the next left record that has one.
+pub fn IndexJoinScan.next(mut s: IndexJoinScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    while !s.idx.next(mut tx)? {
+        if !s.lhs.next(mut tx)? { return false }
+        reset_index(mut s, mut tx)?
+    }
+    let rid = s.idx.get_data_rid(mut tx)?
+    s.rhs.move_to_rid(mut tx, rid)?
+    true
+}
+
+pub fn IndexJoinScan.get_int(s: IndexJoinScan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    if s.rhs.has_field(fldname) { s.rhs.get_int(mut tx, fldname)? } else { s.lhs.get_int(mut tx, fldname)? }
+}
+
+pub fn IndexJoinScan.get_string(s: IndexJoinScan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    if s.rhs.has_field(fldname) { s.rhs.get_string(mut tx, fldname)? } else { s.lhs.get_string(mut tx, fldname)? }
+}
+
+pub fn IndexJoinScan.get_val(s: IndexJoinScan, mut tx: simpledb.tx.Transaction, fldname: str) -> simpledb.query.Constant needs { simpledb.System } fails { simpledb.DbError } {
+    if s.rhs.has_field(fldname) { s.rhs.get_val(mut tx, fldname)? } else { s.lhs.get_val(mut tx, fldname)? }
+}
+
+pub fn IndexJoinScan.has_field(s: IndexJoinScan, fldname: str) -> bool {
+    s.rhs.has_field(fldname) || s.lhs.has_field(fldname)
+}
+
+pub fn IndexJoinScan.close(mut s: IndexJoinScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    s.lhs.close(mut tx)?
+    s.idx.close(mut tx)?
+    s.rhs.close(mut tx)?
+}
+
+priv fn reset_index(mut s: IndexJoinScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    let searchkey = s.lhs.get_val(mut tx, s.joinfield)?
+    s.idx.before_first(mut tx, searchkey)?
+}

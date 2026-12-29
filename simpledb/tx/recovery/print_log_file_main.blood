@@ -1,0 +1,14 @@
+/// Prints the log of the database `studentdb`, newest record first.
+namespace simpledb.tx.recovery.print_log_file
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("studentdb", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let lm = db.log_mgr()
+    let iter = lm.iterator()?
+    while lm.has_next(iter) {
+        let bytes = lm.next(mut iter)?
+        let rec = simpledb.tx.recovery.LogRecord.create_log_record(bytes)?
+        simpledb.println(rec.to_text())
+    }
+}

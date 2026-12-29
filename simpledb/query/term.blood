@@ -1,0 +1,62 @@
+namespace simpledb.query
+
+/// A comparison between two expressions.
+pub struct Term {
+    priv lhs: Expression
+    priv rhs: Expression
+}
+
+pub fn Term.new(move lhs: Expression, move rhs: Expression) -> Term { Term { lhs, rhs } }
+
+/// Whether both expressions have the same value for the current record of the scan.
+pub fn Term.is_satisfied(t: Term, s: Scan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    let lhsval = t.lhs.evaluate(s, mut tx)?
+    let rhsval = t.rhs.evaluate(s, mut tx)?
+    rhsval == lhsval
+}
+
+/// By how much selecting on the term reduces the number of records a query outputs. A factor of 2
+/// halves it.
+pub fn Term.reduction_factor(t: Term, p: simpledb.plan.Plan) -> i32 fails { simpledb.DbError } {
+    match (t.lhs, t.rhs) {
+        (.Field(l), .Field(r)) => std.num.max(p.distinct_values(l)?, p.distinct_values(r)?)
+        (.Field(l), .Val(_)) => p.distinct_values(l)?
+        (.Val(_), .Field(r)) => p.distinct_values(r)?
+        // Otherwise, the term equates constants.
+        (.Val(a), .Val(b)) => if a == b { 1 } else { std.i32.MAX }
+    }
+}
+
+/// If the term has the form "F=c" for the given field, returns c.
+pub fn Term.equates_with_constant(t: Term, fldname: str) -> Option<Constant> {
+    match (t.lhs, t.rhs) {
+        (.Field(f), .Val(c)) => if f == fldname { .Some(c.clone()) } else { .None }
+        (.Val(c), .Field(f)) => if f == fldname { .Some(c.clone()) } else { .None }
+        _ => .None
+    }
+}
+
+/// If the term has the form "F1=F2" for the given field F1, returns F2.
+pub fn Term.equates_with_field(t: Term, fldname: str) -> Option<str> {
+    match (t.lhs, t.rhs) {
+        (.Field(a), .Field(b)) => {
+            if a == fldname {
+                .Some(b.clone())
+            } else if b == fldname {
+                .Some(a.clone())
+            } else {
+                .None
+            }
+        }
+        _ => .None
+    }
+}
+
+/// Whether both expressions apply to the schema.
+pub fn Term.applies_to(t: Term, sch: simpledb.record.Schema) -> bool {
+    t.lhs.applies_to(sch) && t.rhs.applies_to(sch)
+}
+
+impl Show for Term {
+    fn show(t: Self, mut s: str) { s.push("${t.lhs}=${t.rhs}") }
+}

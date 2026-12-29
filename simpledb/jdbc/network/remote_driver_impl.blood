@@ -1,0 +1,24 @@
+namespace simpledb.jdbc.network
+
+/// The server side of `NetworkDriver`: creates the server side of a connection.
+@derive(Copy)
+pub struct RemoteDriverImpl {}
+
+/// Checks the greeting of a new client, and creates the connection.
+pub fn RemoteDriverImpl.connect(sock: std.os.Fd, db: simpledb.server.SimpleDB) -> RemoteConnectionImpl needs { simpledb.System, std.sys.Net } fails { simpledb.DbError } {
+    let hello = Message.receive(sock)? ?? fail connection_error("connection closed")
+    if hello.get_int()? != OP_CONNECT || hello.get_string()? != GREETING {
+        fail connection_error("unknown protocol")
+    }
+    let rconn = RemoteConnectionImpl.new(db.share())?
+    errdefer RemoteConnectionImpl.abort(move rconn)
+    Message.new(REPLY_OK).send(sock)?
+    rconn
+}
+
+/// Tells a client that connects why it cannot be served.
+pub fn RemoteDriverImpl.refuse(sock: std.os.Fd, reason: str) needs { std.sys.Net } {
+    let m = Message.new(REPLY_FAILED)
+    m.put_string(connection_error(reason).to_text())
+    let _ = try m.send(sock)
+}

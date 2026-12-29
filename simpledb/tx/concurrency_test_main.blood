@@ -1,0 +1,96 @@
+/// Three transactions that run concurrently and wait for each other's locks.
+namespace simpledb.tx.concurrency_test
+
+bundle Services = { simpledb.System, std.tasks.Tasks }
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    //initialize the database system
+    let db = simpledb.server.SimpleDB.new_basic("concurrencytest", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    // A task cannot capture a linear value, so it gets its database handle from a channel.
+    let handles = std.sync.Channel.new<simpledb.server.SimpleDB>(3)
+    defer std.sync.Channel.close_drain(move handles) { move h => h.close() }
+    provide { std.tasks.PoolTasks } {
+        scope {
+            for _ in 0..3 {
+                match move handles.send(db.share()) {
+                    .Ok(_) => ()
+                    .Err(.Closed(back)) | .Err(.Full(back)) => back.close()
+                }
+            }
+            let a = fork { run("A", handles) }
+            let b = fork { run("B", handles) }
+            let c = fork { run("C", handles) }
+            std.tasks.Task.join_ok(move a)
+            std.tasks.Task.join_ok(move b)
+            std.tasks.Task.join_ok(move c)
+        }
+    }
+}
+
+priv fn run(name: str, handles: std.sync.Channel<simpledb.server.SimpleDB>) needs { Services } {
+    if (try handles.recv()) is .Ok(db) {
+        let done = try {
+            match name {
+                "A" => run_a(db)?
+                "B" => run_b(db)?
+                _ => run_c(db)?
+            }
+        }
+        if done is .Err(e) { std.sys.Stdio.eprintln("Tx $name: ${e.to_text()}") }
+        db.close()
+    }
+}
+
+priv fn run_a(db: simpledb.server.SimpleDB) needs { Services } fails { simpledb.DbError } {
+    let tx_a = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx_a)
+    tx_a.pin(block(1))?
+    tx_a.pin(block(2))?
+    simpledb.println("Tx A: request slock 1")
+    let _ = tx_a.get_int(block(1), 0)?
+    simpledb.println("Tx A: receive slock 1")
+    sleep(1000)
+    simpledb.println("Tx A: request slock 2")
+    let _ = tx_a.get_int(block(2), 0)?
+    simpledb.println("Tx A: receive slock 2")
+    tx_a.commit()?
+    simpledb.println("Tx A: commit")
+}
+
+priv fn run_b(db: simpledb.server.SimpleDB) needs { Services } fails { simpledb.DbError } {
+    let tx_b = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx_b)
+    tx_b.pin(block(1))?
+    tx_b.pin(block(2))?
+    simpledb.println("Tx B: request xlock 2")
+    tx_b.set_int(block(2), 0, 0, false)?
+    simpledb.println("Tx B: receive xlock 2")
+    sleep(1000)
+    simpledb.println("Tx B: request slock 1")
+    let _ = tx_b.get_int(block(1), 0)?
+    simpledb.println("Tx B: receive slock 1")
+    tx_b.commit()?
+    simpledb.println("Tx B: commit")
+}
+
+priv fn run_c(db: simpledb.server.SimpleDB) needs { Services } fails { simpledb.DbError } {
+    let tx_c = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx_c)
+    tx_c.pin(block(1))?
+    tx_c.pin(block(2))?
+    sleep(500)
+    simpledb.println("Tx C: request xlock 1")
+    tx_c.set_int(block(1), 0, 0, false)?
+    simpledb.println("Tx C: receive xlock 1")
+    sleep(1000)
+    simpledb.println("Tx C: request slock 2")
+    let _ = tx_c.get_int(block(2), 0)?
+    simpledb.println("Tx C: receive slock 2")
+    tx_c.commit()?
+    simpledb.println("Tx C: commit")
+}
+
+priv fn block(n: i32) -> simpledb.file.BlockId { simpledb.file.BlockId.new("testfile", n) }
+
+priv fn sleep(ms: i64) needs { std.tasks.Tasks } { let _ = try std.tasks.sleep(std.time.millis(ms)) }

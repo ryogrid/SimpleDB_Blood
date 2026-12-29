@@ -1,0 +1,42 @@
+namespace simpledb.tx
+
+/// What Java keeps in static fields: the lock table (`ConcurrencyMgr.locktbl`), the last
+/// transaction number (`Transaction.nextTxNum`) and the last temporary table number
+/// (`TempTable.nextTableNum`). `SimpleDB` owns one and hands it to every transaction.
+pub linear struct TxStatics {
+    priv locktbl: simpledb.tx.concurrency.LockTable
+    priv counters: std.sync.Shared<std.sync.Mutex<Counters>>
+}
+
+priv struct Counters {
+    next_tx_num: i32 = 0
+    next_table_num: i32 = 0
+}
+
+pub fn TxStatics.new() -> TxStatics {
+    TxStatics { locktbl: simpledb.tx.concurrency.LockTable.new(), counters: std.sync.Shared.new_mutex(Counters {}) }
+}
+
+pub fn TxStatics.share(s: TxStatics) -> TxStatics {
+    TxStatics { locktbl: s.locktbl.share(), counters: s.counters.share() }
+}
+
+pub fn TxStatics.close(move s: TxStatics) {
+    let TxStatics { locktbl, counters } = move s
+    locktbl.close()
+    std.sync.Shared.release_mutex(move counters)
+}
+
+pub fn TxStatics.next_tx_number(s: TxStatics) -> i32 {
+    s.counters.with_mutex { mut c =>
+        c.next_tx_num = std.i32.wrapping_add(c.next_tx_num, 1)
+        c.next_tx_num
+    }
+}
+
+pub fn TxStatics.next_table_number(s: TxStatics) -> i32 {
+    s.counters.with_mutex { mut c =>
+        c.next_table_num = std.i32.wrapping_add(c.next_table_num, 1)
+        c.next_table_num
+    }
+}

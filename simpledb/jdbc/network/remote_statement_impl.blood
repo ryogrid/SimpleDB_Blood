@@ -1,0 +1,17 @@
+namespace simpledb.jdbc.network
+
+/// The server side of a statement.
+@derive(Copy)
+pub struct RemoteStatementImpl {
+    priv stmt: simpledb.jdbc.embedded.EmbeddedStatement
+}
+
+pub fn RemoteStatementImpl.new(stmt: simpledb.jdbc.embedded.EmbeddedStatement) -> RemoteStatementImpl { RemoteStatementImpl { stmt } }
+
+pub fn RemoteStatementImpl.execute_query(rs: RemoteStatementImpl, mut conn: simpledb.jdbc.embedded.EmbeddedConnection, qry: str) -> RemoteResultSetImpl needs { simpledb.System } fails { simpledb.DbError } {
+    RemoteResultSetImpl.new(rs.stmt.execute_query(mut conn, qry)?)
+}
+
+pub fn RemoteStatementImpl.execute_update(rs: RemoteStatementImpl, mut conn: simpledb.jdbc.embedded.EmbeddedConnection, cmd: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    rs.stmt.execute_update(mut conn, cmd)?
+}

@@ -1,0 +1,52 @@
+namespace simpledb.materialize
+
+/// An aggregation function used by *groupby*. Java has an interface; here the enum lists its
+/// implementations.
+pub enum AggregationFn {
+    Count(CountFn)
+    Max(MaxFn)
+}
+
+/// Makes the current record the first record of a group.
+pub fn AggregationFn.process_first(mut f: AggregationFn, s: simpledb.query.Scan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    match move f {
+        .Count(c) => {
+            defer { f = .Count(move c) }
+            c.process_first()
+        }
+        .Max(m) => {
+            defer { f = .Max(move m) }
+            m.process_first(s, mut tx)?
+        }
+    }
+}
+
+/// Makes the current record the next record of the group.
+pub fn AggregationFn.process_next(mut f: AggregationFn, s: simpledb.query.Scan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    match move f {
+        .Count(c) => {
+            defer { f = .Count(move c) }
+            c.process_next()
+        }
+        .Max(m) => {
+            defer { f = .Max(move m) }
+            m.process_next(s, mut tx)?
+        }
+    }
+}
+
+/// The name of the new field.
+pub fn AggregationFn.field_name(f: AggregationFn) -> str {
+    match f {
+        .Count(c) => c.field_name()
+        .Max(m) => m.field_name()
+    }
+}
+
+/// The aggregate of the current group.
+pub fn AggregationFn.value(f: AggregationFn) -> simpledb.query.Constant fails { simpledb.DbError } {
+    match f {
+        .Count(c) => c.value()
+        .Max(m) => m.value()?
+    }
+}

@@ -1,0 +1,44 @@
+namespace simpledb.query
+
+/// An SQL expression: a constant or a field name.
+pub enum Expression {
+    Val(Constant)
+    Field(str)
+}
+
+/// The expression's value for the current record of a scan.
+pub fn Expression.evaluate(e: Expression, s: Scan, mut tx: simpledb.tx.Transaction) -> Constant needs { simpledb.System } fails { simpledb.DbError } {
+    match e {
+        .Val(c) => c.clone()
+        .Field(fldname) => s.get_val(mut tx, fldname)?
+    }
+}
+
+pub fn Expression.is_field_name(e: Expression) -> bool { e is .Field(_) }
+
+/// The constant, or `None` for a field name.
+pub fn Expression.as_constant(e: Expression) -> Option<Constant> {
+    if e is .Val(c) { .Some(c.clone()) } else { .None }
+}
+
+/// The field name, or `None` for a constant.
+pub fn Expression.as_field_name(e: Expression) -> Option<str> {
+    if e is .Field(f) { .Some(f.clone()) } else { .None }
+}
+
+/// Whether all fields mentioned in the expression are in the schema.
+pub fn Expression.applies_to(e: Expression, sch: simpledb.record.Schema) -> bool {
+    match e {
+        .Val(_) => true
+        .Field(fldname) => sch.has_field(fldname)
+    }
+}
+
+impl Show for Expression {
+    fn show(e: Self, mut s: str) {
+        match e {
+            .Val(c) => s.push("$c")
+            .Field(f) => s.push(f)
+        }
+    }
+}

@@ -1,0 +1,28 @@
+namespace simpledb.plan
+
+/// A product in whichever order is estimated to be cheaper.
+pub struct OptimizedProductPlan {
+    priv bestplan: Plan
+}
+
+pub fn OptimizedProductPlan.new(p1: Plan, p2: Plan, tx: simpledb.tx.Transaction) -> OptimizedProductPlan fails { simpledb.DbError } {
+    let prod1 = ProductPlan.new(p1.clone(), p2.clone())?
+    let prod2 = ProductPlan.new(p2.clone(), p1.clone())?
+    let b1 = prod1.blocks_accessed(tx)?
+    let b2 = prod2.blocks_accessed(tx)?
+    OptimizedProductPlan { bestplan: .Product(Box.new(if b1 < b2 { move prod1 } else { move prod2 })) }
+}
+
+pub fn OptimizedProductPlan.open(op: OptimizedProductPlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } { op.bestplan.open(mut tx)? }
+
+pub fn OptimizedProductPlan.blocks_accessed(op: OptimizedProductPlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } {
+    op.bestplan.blocks_accessed(tx)?
+}
+
+pub fn OptimizedProductPlan.records_output(op: OptimizedProductPlan) -> i32 fails { simpledb.DbError } { op.bestplan.records_output()? }
+
+pub fn OptimizedProductPlan.distinct_values(op: OptimizedProductPlan, fldname: str) -> i32 fails { simpledb.DbError } {
+    op.bestplan.distinct_values(fldname)?
+}
+
+pub fn OptimizedProductPlan.schema(op: OptimizedProductPlan) -> simpledb.record.Schema { op.bestplan.schema() }

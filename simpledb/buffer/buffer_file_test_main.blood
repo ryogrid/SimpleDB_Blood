@@ -1,0 +1,23 @@
+/// Writes a block through the buffer pool and reads it back.
+namespace simpledb.buffer.buffer_file_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("bufferfiletest", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let bm = db.buffer_mgr()
+    let blk = simpledb.file.BlockId.new("testfile", 2)
+    let pos1: i32 = 88
+
+    let b1 = bm.pin(blk)?
+    bm.set_string(b1, pos1, "abcdefghijklm")?
+    let size = simpledb.file.Page.max_length(13)
+    let pos2 = pos1 + size
+    bm.set_int(b1, pos2, 345)?
+    bm.set_modified(b1, 1, 0)
+    bm.unpin(b1)
+
+    let b2 = bm.pin(blk)?
+    simpledb.println("offset $pos2 contains ${bm.get_int(b2, pos2)?}")
+    simpledb.println("offset $pos1 contains ${bm.get_string(b2, pos1)?}")
+    bm.unpin(b2)
+}

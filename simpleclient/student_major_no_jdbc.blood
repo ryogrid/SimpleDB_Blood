@@ -1,0 +1,29 @@
+/// A version of the `StudentMajor` program that accesses the classes of SimpleDB directly, instead of
+/// connecting to it as a JDBC client. You can run it without having the server run concurrently.
+namespace simpleclient.student_major_no_jdbc
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    // analogous to the driver
+    let db = simpledb.server.SimpleDB.new("studentdb")?
+    defer simpledb.server.SimpleDB.close(move db)
+
+    // analogous to the connection
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let planner = db.planner()
+
+    // analogous to the statement
+    let qry = "select SName, DName from DEPT, STUDENT where MajorId = DId"
+    let p = planner.create_query_plan(qry, db.md_mgr()?, mut tx)?
+
+    // analogous to the result set
+    let s = p.open(mut tx)?
+    simpledb.println("Name\tMajor")
+    while s.next(mut tx)? {
+        let sname = s.get_string(mut tx, "sname")? //SimpleDB stores field names
+        let dname = s.get_string(mut tx, "dname")? //in lower case
+        simpledb.println("$sname\t$dname")
+    }
+    s.close(mut tx)?
+    tx.commit()?
+}

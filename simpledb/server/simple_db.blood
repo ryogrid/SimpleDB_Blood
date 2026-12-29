@@ -1,0 +1,134 @@
+namespace simpledb.server
+
+/// The class that configures the system.
+///
+/// It owns handles to the engine's shared parts. `share` makes another set of handles to the same
+/// database, for example for another task, and `close` gives one up.
+pub linear struct SimpleDB {
+    priv fm: simpledb.file.FileMgr
+    priv lm: simpledb.log.LogMgr
+    priv bm: simpledb.buffer.BufferMgr
+    priv statics: simpledb.tx.TxStatics
+    /// `None` for a database opened with `new_basic`.
+    priv mdm: Option<simpledb.metadata.MetadataMgr>
+    priv planner: simpledb.plan.Planner
+}
+
+pub const BLOCK_SIZE: i32 = 400
+pub const BUFFER_SIZE: i32 = 8
+pub const LOG_FILE: str = "simpledb.log"
+
+/// Which planners and which kind of index the system uses. The defaults are those of the original,
+/// where the alternatives are commented out.
+///
+/// The index kind must stay the same for the life of a database.
+@derive(Copy)
+pub struct Options {
+    query_planner: simpledb.plan.QueryPlanner = .Basic
+    update_planner: simpledb.plan.UpdatePlanner = .Basic
+    index_kind: simpledb.index.IndexKind = .Hash
+    block_size: i32 = 400
+    buffer_size: i32 = 8
+}
+
+/// A constructor useful for debugging: opens files, log and buffers, but no metadata and planner.
+/// (The 3-argument constructor in Java.)
+pub fn SimpleDB.new_basic(dirname: str, blocksize: i32, buffsize: i32) -> SimpleDB needs { simpledb.System } fails { simpledb.DbError } {
+    open(dirname, Options { block_size: blocksize, buffer_size: buffsize })?
+}
+
+/// Opens or creates the database in a directory. Recovers an existing database first.
+pub fn SimpleDB.new(dirname: str) -> SimpleDB needs { simpledb.System } fails { simpledb.DbError } { SimpleDB.with_options(dirname, Options {})? }
+
+/// Like `new`, with the given options.
+pub fn SimpleDB.with_options(dirname: str, options: Options) -> SimpleDB needs { simpledb.System } fails { simpledb.DbError } {
+    let db = open(dirname, options)?
+    match move (try initialize(db, options)) {
+        .Ok(m) => with_metadata(move db, move m)
+        .Err(e) => {
+            db.close()
+            fail e
+        }
+    }
+}
+
+/// Recovers an existing database, and creates the metadata manager.
+priv fn initialize(db: SimpleDB, options: Options) -> simpledb.metadata.MetadataMgr needs { simpledb.System } fails { simpledb.DbError } {
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let isnew = db.fm.is_new()
+    if isnew {
+        simpledb.println("creating new database")
+    } else {
+        simpledb.println("recovering existing database")
+        tx.recover()?
+    }
+    let mdm = simpledb.metadata.MetadataMgr.new(isnew, options.index_kind, mut tx)?
+    errdefer simpledb.metadata.MetadataMgr.close(move mdm)
+    tx.commit()?
+    mdm
+}
+
+priv fn open(dirname: str, options: Options) -> SimpleDB needs { simpledb.System } fails { simpledb.DbError } {
+    let fm = simpledb.file.FileMgr.new(dirname, options.block_size)?
+    errdefer simpledb.file.FileMgr.close(move fm)
+    let lm = simpledb.log.LogMgr.new(fm, LOG_FILE)?
+    let bm = simpledb.buffer.BufferMgr.new(fm, lm, options.buffer_size)
+    SimpleDB {
+        fm
+        lm
+        bm
+        statics: simpledb.tx.TxStatics.new()
+        mdm: .None
+        planner: simpledb.plan.Planner.new(options.query_planner, options.update_planner)
+    }
+}
+
+priv fn with_metadata(move db: SimpleDB, move m: simpledb.metadata.MetadataMgr) -> SimpleDB {
+    let SimpleDB { fm, lm, bm, statics, mdm, planner } = move db
+    match move mdm {
+        .Some(old) => old.close()
+        .None => ()
+    }
+    SimpleDB { fm, lm, bm, statics, mdm: .Some(move m), planner }
+}
+
+/// Another set of handles to the same open database.
+pub fn SimpleDB.share(db: SimpleDB) -> SimpleDB {
+    let mdm: Option<simpledb.metadata.MetadataMgr> = if db.mdm is .Some(m) { .Some(m.share()) } else { .None }
+    SimpleDB { fm: db.fm.share(), lm: db.lm.share(), bm: db.bm.share(), statics: db.statics.share(), mdm, planner: db.planner }
+}
+
+/// Gives up the handles. The last `close` closes the files.
+pub fn SimpleDB.close(move db: SimpleDB) needs { std.sys.Fs } {
+    let SimpleDB { fm, lm, bm, statics, mdm, planner: _ } = move db
+    match move mdm {
+        .Some(m) => m.close()
+        .None => ()
+    }
+    bm.close()
+    lm.close()
+    fm.close()
+    statics.close()
+}
+
+/// A convenient way for clients to create transactions.
+pub fn SimpleDB.new_tx(db: SimpleDB) -> simpledb.tx.Transaction needs { simpledb.System } fails { simpledb.DbError } {
+    simpledb.tx.Transaction.new(db.fm, db.lm, db.bm, db.statics)?
+}
+
+/// Fails for a database opened with `new_basic`.
+pub fn SimpleDB.md_mgr(db: SimpleDB) -> view simpledb.metadata.MetadataMgr from { db } fails { simpledb.DbError } {
+    if db.mdm is .Some(m) { return m }
+    fail simpledb.DbError.null_pointer("the database was opened without metadata")
+}
+
+pub fn SimpleDB.planner(db: SimpleDB) -> simpledb.plan.Planner { db.planner }
+
+// These methods aid in debugging
+
+pub fn SimpleDB.file_mgr(db: SimpleDB) -> view simpledb.file.FileMgr { db.fm }
+
+pub fn SimpleDB.log_mgr(db: SimpleDB) -> view simpledb.log.LogMgr { db.lm }
+
+pub fn SimpleDB.buffer_mgr(db: SimpleDB) -> view simpledb.buffer.BufferMgr { db.bm }

@@ -1,0 +1,60 @@
+namespace simpledb.metadata
+
+/// Information about an index: enough to open it, and to estimate the cost of using it.
+pub struct IndexInfo {
+    priv idxname: str
+    priv fldname: str
+    priv kind: simpledb.index.IndexKind
+    priv idx_layout: simpledb.record.Layout
+    priv si: StatInfo
+}
+
+/// `tbl_schema` and `si` are the schema and the statistics of the indexed table. Java selects the
+/// kind of index by which of two lines is commented out.
+pub fn IndexInfo.new(idxname: str, fldname: str, tbl_schema: simpledb.record.Schema, kind: simpledb.index.IndexKind, si: StatInfo) -> IndexInfo fails { simpledb.DbError } {
+    IndexInfo { idxname: idxname.clone(), fldname: fldname.clone(), kind, idx_layout: create_idx_layout(tbl_schema, fldname)?, si }
+}
+
+pub fn IndexInfo.index_name(ii: IndexInfo) -> str { ii.idxname.clone() }
+
+pub fn IndexInfo.field_name(ii: IndexInfo) -> str { ii.fldname.clone() }
+
+pub fn IndexInfo.open(ii: IndexInfo, mut tx: simpledb.tx.Transaction) -> simpledb.index.Index needs { simpledb.System } fails { simpledb.DbError } {
+    match ii.kind {
+        .Hash => .Hash(Box.new(simpledb.index.hash.HashIndex.new(ii.idxname, ii.idx_layout)))
+        .BTree => .BTree(Box.new(simpledb.index.btree.BTreeIndex.new(mut tx, ii.idxname, ii.idx_layout)?))
+    }
+}
+
+/// The estimated number of blocks read to find all index records with one search key.
+pub fn IndexInfo.blocks_accessed(ii: IndexInfo, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } {
+    let rpb = simpledb.java.div(tx.block_size(), ii.idx_layout.slot_size())?
+    let numblocks = simpledb.java.div(ii.si.records_output(), rpb)?
+    match ii.kind {
+        .Hash => simpledb.index.hash.HashIndex.search_cost(numblocks, rpb)
+        .BTree => simpledb.index.btree.BTreeIndex.search_cost(numblocks, rpb)
+    }
+}
+
+/// The estimated number of records with one search key.
+pub fn IndexInfo.records_output(ii: IndexInfo) -> i32 {
+    ii.si.records_output() / ii.si.distinct_values(ii.fldname)
+}
+
+/// The number of distinct values of a field after a selection by the index.
+pub fn IndexInfo.distinct_values(ii: IndexInfo, fname: str) -> i32 {
+    if ii.fldname == fname { 1 } else { ii.si.distinct_values(ii.fldname) }
+}
+
+/// An index record holds the RID of a data record (`block` and `id`) and its indexed value.
+priv fn create_idx_layout(tbl_schema: simpledb.record.Schema, fldname: str) -> simpledb.record.Layout fails { simpledb.DbError } {
+    let sch = simpledb.record.Schema.new()
+    sch.add_int_field("block")
+    sch.add_int_field("id")
+    if tbl_schema.field_type(fldname)? == simpledb.record.INTEGER {
+        sch.add_int_field("dataval")
+    } else {
+        sch.add_string_field("dataval", tbl_schema.length(fldname)?)
+    }
+    simpledb.record.Layout.new(sch)?
+}

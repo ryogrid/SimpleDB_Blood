@@ -1,0 +1,80 @@
+namespace simpledb.opt
+
+/// Plans the part of a query that concerns one table.
+pub struct TablePlanner {
+    priv myplan: simpledb.plan.Plan
+    priv mypred: simpledb.query.Predicate
+    priv myschema: simpledb.record.Schema
+    priv indexes: Map<str, simpledb.metadata.IndexInfo>
+}
+
+/// `mypred` is the predicate of the whole query.
+pub fn TablePlanner.new(tblname: str, mypred: simpledb.query.Predicate, mut tx: simpledb.tx.Transaction, mdm: simpledb.metadata.MetadataMgr) -> TablePlanner needs { simpledb.System } fails { simpledb.DbError } {
+    let myplan: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, tblname, mdm)?))
+    let myschema = myplan.schema()
+    let indexes = mdm.get_index_info(tblname, mut tx)?
+    TablePlanner { myplan, mypred: mypred.clone(), myschema, indexes }
+}
+
+/// A selection of the table by the part of the predicate that applies to it. Uses an index if it
+/// can.
+pub fn TablePlanner.make_select_plan(tp: TablePlanner) -> simpledb.plan.Plan needs { simpledb.System } {
+    add_select_pred(tp, make_index_select(tp) ?? tp.myplan.clone())
+}
+
+/// A join of a plan with the table, or `None` if no part of the predicate joins them. Uses an index
+/// if it can.
+pub fn TablePlanner.make_join_plan(tp: TablePlanner, current: simpledb.plan.Plan) -> Option<simpledb.plan.Plan> fails { simpledb.DbError } {
+    let currsch = current.schema()
+    if tp.mypred.join_sub_pred(tp.myschema, currsch)? is .None { return .None }
+    if make_index_join(tp, current, currsch)? is .Some(p) { return .Some(p) }
+    .Some(make_product_join(tp, current, currsch)?)
+}
+
+/// A product of a plan with the selected table.
+pub fn TablePlanner.make_product_plan(tp: TablePlanner, current: simpledb.plan.Plan) -> simpledb.plan.Plan fails { simpledb.DbError } {
+    let p = add_select_pred(tp, tp.myplan.clone())
+    .MultibufferProduct(Box.new(simpledb.multibuffer.MultibufferProductPlan.new(current.clone(), move p)?))
+}
+
+priv fn make_index_select(tp: TablePlanner) -> Option<simpledb.plan.Plan> needs { simpledb.System } {
+    for ii in tp.indexes.values_view() {
+        let fldname = ii.field_name()
+        if tp.mypred.equates_with_constant(fldname) is .Some(val) {
+            simpledb.println("index on $fldname used")
+            return .Some(.IndexSelect(Box.new(simpledb.index.planner.IndexSelectPlan.new(tp.myplan.clone(), ii, val))))
+        }
+    }
+    .None
+}
+
+priv fn make_index_join(tp: TablePlanner, current: simpledb.plan.Plan, currsch: simpledb.record.Schema) -> Option<simpledb.plan.Plan> fails { simpledb.DbError } {
+    for ii in tp.indexes.values_view() {
+        if tp.mypred.equates_with_field(ii.field_name()) is .Some(outerfield) && currsch.has_field(outerfield) {
+            let p = simpledb.index.planner.IndexJoinPlan.new(current.clone(), tp.myplan.clone(), ii, outerfield)?
+            let selected = add_select_pred(tp, .IndexJoin(Box.new(move p)))
+            return .Some(add_join_pred(tp, move selected, currsch)?)
+        }
+    }
+    .None
+}
+
+priv fn make_product_join(tp: TablePlanner, current: simpledb.plan.Plan, currsch: simpledb.record.Schema) -> simpledb.plan.Plan fails { simpledb.DbError } {
+    add_join_pred(tp, tp.make_product_plan(current)?, currsch)?
+}
+
+priv fn add_select_pred(tp: TablePlanner, move p: simpledb.plan.Plan) -> simpledb.plan.Plan {
+    if tp.mypred.select_sub_pred(tp.myschema) is .Some(selectpred) {
+        .Select(Box.new(simpledb.plan.SelectPlan.new(move p, selectpred)))
+    } else {
+        move p
+    }
+}
+
+priv fn add_join_pred(tp: TablePlanner, move p: simpledb.plan.Plan, currsch: simpledb.record.Schema) -> simpledb.plan.Plan fails { simpledb.DbError } {
+    if tp.mypred.join_sub_pred(currsch, tp.myschema)? is .Some(joinpred) {
+        .Select(Box.new(simpledb.plan.SelectPlan.new(move p, joinpred)))
+    } else {
+        move p
+    }
+}

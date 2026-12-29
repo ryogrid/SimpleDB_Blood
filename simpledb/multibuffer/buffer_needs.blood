@@ -1,0 +1,32 @@
+namespace simpledb.multibuffer
+
+/// Estimates of the best number of buffers for a scan.
+@derive(Copy)
+pub struct BufferNeeds {}
+
+/// The highest root of the size (in blocks) that is not more than the number of available buffers.
+pub fn BufferNeeds.best_root(available: i32, size: i32) -> i32 {
+    let avail = available - 2 // reserve a couple
+    if avail <= 1 { return 1 }
+    let k = std.i32.MAX
+    let i: f64 = 1.0
+    while k > avail {
+        i += 1.0
+        k = std.f64.ceil(std.f64.pow(size.to_f64(), 1.0 / i)).to_i32()
+    }
+    k
+}
+
+/// The highest factor of the size (in blocks) that is not more than the number of available
+/// buffers.
+pub fn BufferNeeds.best_factor(available: i32, size: i32) -> i32 {
+    let avail = available - 2 // reserve a couple
+    if avail <= 1 { return 1 }
+    let k = size
+    let i: f64 = 1.0
+    while k > avail {
+        i += 1.0
+        k = std.f64.ceil(size.to_f64() / i).to_i32()
+    }
+    k
+}

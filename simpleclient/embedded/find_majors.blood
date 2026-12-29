@@ -1,0 +1,34 @@
+/// Asks for a department, and prints the students who major in it, from the embedded database `studentdb`.
+namespace simpleclient.embedded.find_majors
+
+pub fn main() needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    simpledb.print("Enter a department name: ")
+    let sc = std.io.StdinLineReader.new(std.io.Options {})
+    let line: Option<Option<str>> = try sc.next_line()
+    let major = first_word((line ?? .None) ?? "")
+    simpledb.println("Here are the $major majors")
+    simpledb.println("Name\tGradYear")
+
+    let qry = "select sname, gradyear from student, dept where did = majorid and dname = '$major'"
+    let d: simpledb.jdbc.Driver = .Embedded
+    let conn = d.connect("jdbc:simpledb:studentdb")?
+    let done = try run(mut conn, qry)
+    conn.close_after(move done)?
+}
+
+priv fn run(mut conn: simpledb.jdbc.Connection, qry: str) needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let stmt = conn.create_statement()
+    let rs = stmt.execute_query(mut conn, qry)?
+    while rs.next(mut conn)? {
+        let sname = rs.get_string(mut conn, "sname")?
+        let gradyear = rs.get_int(mut conn, "gradyear")?
+        simpledb.println("$sname\t$gradyear")
+    }
+    rs.close(mut conn)?
+}
+
+/// `Scanner.next`, for one line.
+priv fn first_word(line: str) -> str {
+    for word in line.split_whitespace() { return word.clone() }
+    ""
+}

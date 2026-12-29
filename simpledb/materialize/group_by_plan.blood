@@ -1,0 +1,37 @@
+namespace simpledb.materialize
+
+/// The plan of a *groupby*. Sorts its input by the grouping fields.
+pub struct GroupByPlan {
+    priv p: SortPlan
+    priv groupfields: Vec<str>
+    priv aggfns: Vec<AggregationFn>
+    priv sch: simpledb.record.Schema
+}
+
+pub fn GroupByPlan.new(p: simpledb.plan.Plan, groupfields: [str], move aggfns: Vec<AggregationFn>) -> GroupByPlan fails { simpledb.DbError } {
+    let sch = simpledb.record.Schema.new()
+    for fldname in groupfields { sch.add(fldname, p.schema())? }
+    for f in aggfns { sch.add_int_field(f.field_name()) }
+    GroupByPlan { p: SortPlan.new(p.clone(), groupfields), groupfields: groupfields.to_vec(), aggfns, sch }
+}
+
+pub fn GroupByPlan.open(gp: GroupByPlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    let s = gp.p.open(mut tx)?
+    .GroupBy(Box.new(GroupByScan.new(move s, gp.groupfields, gp.aggfns.clone(), mut tx)?))
+}
+
+/// The cost of reading the sorted input, without the one-time cost of sorting.
+pub fn GroupByPlan.blocks_accessed(gp: GroupByPlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } { gp.p.blocks_accessed(tx)? }
+
+/// The number of groups, assuming that every combination of values occurs.
+pub fn GroupByPlan.records_output(gp: GroupByPlan) -> i32 fails { simpledb.DbError } {
+    let numgroups: i32 = 1
+    for fldname in gp.groupfields { numgroups = std.i32.wrapping_mul(numgroups, gp.p.distinct_values(fldname)?) }
+    numgroups
+}
+
+pub fn GroupByPlan.distinct_values(gp: GroupByPlan, fldname: str) -> i32 fails { simpledb.DbError } {
+    if gp.p.schema().has_field(fldname) { gp.p.distinct_values(fldname)? } else { gp.records_output()? }
+}
+
+pub fn GroupByPlan.schema(gp: GroupByPlan) -> simpledb.record.Schema { gp.sch.clone() }

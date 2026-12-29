@@ -1,0 +1,13 @@
+namespace simpledb.index.btree
+
+/// An entry of a B-tree directory: the number of a child block, and the smallest value in it.
+pub struct DirEntry {
+    priv dataval: simpledb.query.Constant
+    priv blocknum: i32
+}
+
+pub fn DirEntry.new(move dataval: simpledb.query.Constant, blocknum: i32) -> DirEntry { DirEntry { dataval, blocknum } }
+
+pub fn DirEntry.data_val(e: DirEntry) -> view simpledb.query.Constant { e.dataval }
+
+pub fn DirEntry.block_number(e: DirEntry) -> i32 { e.blocknum }

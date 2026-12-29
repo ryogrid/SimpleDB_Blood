@@ -1,0 +1,72 @@
+namespace simpledb.plan
+
+/// The basic update planner. It does not maintain indexes.
+@derive(Copy)
+pub struct BasicUpdatePlanner {}
+
+pub fn BasicUpdatePlanner.execute_insert(data: simpledb.parse.InsertData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let tblname = data.table_name()
+    let p: Plan = .Table(Box.new(TablePlan.new(mut tx, tblname, mdm)?))
+    let s = p.open(mut tx)?
+    s.insert(mut tx)?
+    let vals = data.vals()
+    let flds = data.fields()
+    for i in 0..flds.len() {
+        if i >= vals.len() { fail missing_value() }
+        s.set_val(mut tx, flds[i], vals[i])?
+    }
+    s.close(mut tx)?
+    1
+}
+
+pub fn BasicUpdatePlanner.execute_delete(data: simpledb.parse.DeleteData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let tblname = data.table_name()
+    let p = selected_table(tblname, data.pred(), mdm, mut tx)?
+    let s = p.open(mut tx)?
+    let count: i32 = 0
+    while s.next(mut tx)? {
+        s.delete(mut tx)?
+        count += 1
+    }
+    s.close(mut tx)?
+    count
+}
+
+pub fn BasicUpdatePlanner.execute_modify(data: simpledb.parse.ModifyData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let tblname = data.table_name()
+    let fldname = data.target_field()
+    let p = selected_table(tblname, data.pred(), mdm, mut tx)?
+
+    let s = p.open(mut tx)?
+    let count: i32 = 0
+    while s.next(mut tx)? {
+        let newval = data.new_value().evaluate(s, mut tx)?
+        s.set_val(mut tx, fldname, newval)?
+        count += 1
+    }
+    s.close(mut tx)?
+    count
+}
+
+pub fn BasicUpdatePlanner.execute_create_table(data: simpledb.parse.CreateTableData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    mdm.create_table(data.table_name(), data.new_schema(), mut tx)?
+    0
+}
+
+pub fn BasicUpdatePlanner.execute_create_view(data: simpledb.parse.CreateViewData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    mdm.create_view(data.view_name(), data.view_def(), mut tx)?
+    0
+}
+
+pub fn BasicUpdatePlanner.execute_create_index(data: simpledb.parse.CreateIndexData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    mdm.create_index(data.index_name(), data.table_name(), data.field_name(), mut tx)?
+    0
+}
+
+priv fn selected_table(tblname: str, pred: simpledb.query.Predicate, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> Plan needs { simpledb.System } fails { simpledb.DbError } {
+    let p: Plan = .Table(Box.new(TablePlan.new(mut tx, tblname, mdm)?))
+    .Select(Box.new(SelectPlan.new(move p, pred)))
+}
+
+/// An insert statement lists more fields than values.
+pub fn missing_value() -> simpledb.DbError { .Runtime("java.util.NoSuchElementException") }

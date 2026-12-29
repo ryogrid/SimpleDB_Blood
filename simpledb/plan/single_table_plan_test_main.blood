@@ -1,0 +1,53 @@
+/// Estimates the cost of the steps of a query on one table in the database `studentdb`.
+namespace simpledb.plan.single_table_plan_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("studentdb")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let mdm = db.md_mgr()?
+    let tx = db.new_tx()?
+    // Like the original, this program does not end its transaction.
+    defer simpledb.tx.Transaction.abandon(move tx)
+
+    //the STUDENT node
+    let p1: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "student", mdm)?))
+
+    // the Select node for "major = 10"
+    let t = simpledb.query.Term.new(.Field("majorid"), .Val(.Int(10)))
+    let pred = simpledb.query.Predicate.from_term(move t)
+    let p2: simpledb.plan.Plan = .Select(Box.new(simpledb.plan.SelectPlan.new(p1.clone(), pred)))
+
+    // the Select node for "gradyear = 2020"
+    let t2 = simpledb.query.Term.new(.Field("gradyear"), .Val(.Int(2020)))
+    let pred2 = simpledb.query.Predicate.from_term(move t2)
+    let p3: simpledb.plan.Plan = .Select(Box.new(simpledb.plan.SelectPlan.new(p2.clone(), pred2)))
+
+    // the Project node
+    let c = ["sname", "majorid", "gradyear"]
+    let p4: simpledb.plan.Plan = .Project(Box.new(simpledb.plan.ProjectPlan.new(p3.clone(), c)?))
+
+    // Look at R(p) and B(p) for each plan p.
+    print_stats(1, p1, tx)?
+    print_stats(2, p2, tx)?
+    print_stats(3, p3, tx)?
+    print_stats(4, p4, tx)?
+
+    // Change p2 to be p2, p3, or p4 to see the other scans in action.
+    // Changing p2 to p4 will fail because SID is not in the projection list.
+    let s = p2.open(mut tx)?
+    while s.next(mut tx)? {
+        let sid = s.get_int(mut tx, "sid")?
+        let sname = s.get_string(mut tx, "sname")?
+        let majorid = s.get_int(mut tx, "majorid")?
+        let gradyear = s.get_int(mut tx, "gradyear")?
+        simpledb.println("$sid $sname $majorid $gradyear")
+    }
+    s.close(mut tx)?
+}
+
+priv fn print_stats(n: i32, p: simpledb.plan.Plan, tx: simpledb.tx.Transaction) needs { std.sys.Stdio } fails { simpledb.DbError } {
+    simpledb.println("Here are the stats for plan p$n")
+    simpledb.println("\tR(p$n): ${p.records_output()?}")
+    simpledb.println("\tB(p$n): ${p.blocks_accessed(tx)?}")
+    simpledb.println("")
+}

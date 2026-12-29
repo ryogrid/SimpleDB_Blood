@@ -1,0 +1,19 @@
+namespace simpledb.materialize
+
+/// Compares the current records of two scans by a list of fields.
+pub struct RecordComparator {
+    priv fields: Vec<str>
+}
+
+pub fn RecordComparator.new(fields: [str]) -> RecordComparator { RecordComparator { fields: fields.to_vec() } }
+
+/// The order of the first field in which the records differ.
+pub fn RecordComparator.compare(c: RecordComparator, s1: simpledb.query.Scan, s2: simpledb.query.Scan, mut tx: simpledb.tx.Transaction) -> Ordering needs { simpledb.System } fails { simpledb.DbError } {
+    for fldname in c.fields {
+        let val1 = s1.get_val(mut tx, fldname)?
+        let val2 = s2.get_val(mut tx, fldname)?
+        let result = val1.compare_to(val2)?
+        if result != .Equal { return result }
+    }
+    .Equal
+}

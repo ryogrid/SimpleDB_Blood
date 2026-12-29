@@ -1,0 +1,43 @@
+namespace simpledb.jdbc.network
+
+/// The client side of a result set: its number on the server.
+@derive(Copy)
+pub struct NetworkResultSet {
+    priv id: i32
+}
+
+pub fn NetworkResultSet.new(id: i32) -> NetworkResultSet { NetworkResultSet { id } }
+
+pub fn NetworkResultSet.next(rs: NetworkResultSet, mut conn: NetworkConnection) -> bool needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let reply = conn.request(message(rs, OP_NEXT))?
+    reply.get_int()? != 0
+}
+
+pub fn NetworkResultSet.get_int(rs: NetworkResultSet, mut conn: NetworkConnection, fldname: str) -> i32 needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let m = message(rs, OP_GET_INT)
+    m.put_string(fldname)
+    let reply = conn.request(m)?
+    reply.get_int()?
+}
+
+pub fn NetworkResultSet.get_string(rs: NetworkResultSet, mut conn: NetworkConnection, fldname: str) -> str needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let m = message(rs, OP_GET_STRING)
+    m.put_string(fldname)
+    let reply = conn.request(m)?
+    reply.get_string()?
+}
+
+pub fn NetworkResultSet.get_meta_data(rs: NetworkResultSet, mut conn: NetworkConnection) -> NetworkMetaData needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let reply = conn.request(message(rs, OP_GET_META_DATA))?
+    NetworkMetaData.from_message(mut reply)?
+}
+
+pub fn NetworkResultSet.close(rs: NetworkResultSet, mut conn: NetworkConnection) needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let _ = conn.request(message(rs, OP_CLOSE_RESULT_SET))?
+}
+
+priv fn message(rs: NetworkResultSet, op: i32) -> Message {
+    let m = Message.new(op)
+    m.put_int(rs.id)
+    m
+}

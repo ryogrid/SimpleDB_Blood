@@ -1,0 +1,21 @@
+namespace simpledb.jdbc.network
+
+/// The driver for a database server.
+@derive(Copy)
+pub struct NetworkDriver {}
+
+/// Connects to the server on the host that the URL names, for example `jdbc:simpledb://localhost`.
+/// As in Java, the URL cannot name a port.
+pub fn NetworkDriver.connect(url: str) -> NetworkConnection needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let host = url.replace("jdbc:simpledb://", "")
+    let last = "unknown host $host"
+    let addrs = std.sys.Dns.resolve(host) catch { e => fail .Sql(connection_error("$e").to_text()) }
+    for text in addrs {
+        let ip = std.sys.IpAddr.parse(text) catch { std.Malformed { .. } => continue }
+        match move (try std.sys.Net.connect(std.sys.SocketAddr.from_ip(ip, PORT), .None)) {
+            .Ok(sock) => return NetworkConnection.new(move sock)?
+            .Err(e) => { last = "$e" }
+        }
+    }
+    fail .Sql(connection_error(last).to_text())
+}

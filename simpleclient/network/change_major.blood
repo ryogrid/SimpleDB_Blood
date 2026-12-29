@@ -1,0 +1,17 @@
+/// Changes Amy's major, in a server on this machine.
+namespace simpleclient.network.change_major
+
+pub fn main() needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let d: simpledb.jdbc.Driver = .Network
+    let conn = d.connect("jdbc:simpledb://localhost")?
+    let done = try run(mut conn)
+    conn.close_after(move done)?
+}
+
+priv fn run(mut conn: simpledb.jdbc.Connection) needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    let stmt = conn.create_statement()
+
+    let cmd = "update STUDENT set MajorId=30 where SName = 'amy'"
+    let _ = stmt.execute_update(mut conn, cmd)?
+    simpledb.println("Amy is now a drama major.")
+}

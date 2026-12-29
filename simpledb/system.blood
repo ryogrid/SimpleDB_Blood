@@ -1,0 +1,14 @@
+namespace simpledb
+
+/// The host services the engine uses: files, `System.out`, and time for lock and buffer waits.
+pub bundle System = { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+
+/// `System.out.print`. Like Java's `PrintStream`, it ignores a failed write.
+pub fn print(s: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(s)
+}
+
+/// `System.out.println`
+pub fn println(s: str) needs { std.sys.Stdio } {
+    print("$s\n")
+}

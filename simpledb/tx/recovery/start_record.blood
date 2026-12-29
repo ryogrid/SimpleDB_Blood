@@ -1,0 +1,28 @@
+namespace simpledb.tx.recovery
+
+/// The log record for the start of a transaction.
+@derive(Copy)
+pub struct StartRecord {
+    priv txnum: i32
+}
+
+pub fn StartRecord.from_page(p: simpledb.file.Page) -> StartRecord fails { simpledb.DbError } {
+    StartRecord { txnum: p.get_int(simpledb.file.INT_BYTES)? }
+}
+
+pub fn StartRecord.op(_r: StartRecord) -> i32 { START }
+
+pub fn StartRecord.tx_number(r: StartRecord) -> i32 { r.txnum }
+
+/// Does nothing, because the record holds no undo information.
+pub fn StartRecord.undo(_r: StartRecord, mut _tx: simpledb.tx.Transaction) {}
+
+pub fn StartRecord.to_text(r: StartRecord) -> str { "<START ${r.txnum}>" }
+
+/// Appends the record to the log: the operator, then the transaction number. Returns its LSN.
+pub fn StartRecord.write_to_log(lm: simpledb.log.LogMgr, txnum: i32) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
+    let p = simpledb.file.Page.new(2 * simpledb.file.INT_BYTES)
+    p.set_int(0, START)?
+    p.set_int(simpledb.file.INT_BYTES, txnum)?
+    lm.append(p.into_bytes())?
+}

@@ -1,0 +1,91 @@
+namespace simpledb.tx.concurrency
+
+/// Grants shared and exclusive locks on blocks. A request that conflicts with an existing lock
+/// waits up to 10 seconds, and then fails with `LockAbort`.
+///
+/// A `LockTable` is a handle. All transactions of a database share one table.
+pub linear struct LockTable {
+    priv state: std.sync.Shared<std.sync.Mutex<LockState>>
+}
+
+priv linear struct LockState {
+    /// -1 stands for an exclusive lock, a positive number counts shared locks.
+    locks: Map<simpledb.file.BlockId, i32>
+    changed: simpledb.Condition
+}
+
+pub fn LockTable.new() -> LockTable {
+    LockTable { state: std.sync.Shared.new_mutex(LockState { locks: Map.new(), changed: simpledb.Condition.new() }) }
+}
+
+pub fn LockTable.share(t: LockTable) -> LockTable {
+    LockTable { state: t.state.share() }
+}
+
+pub fn LockTable.close(move t: LockTable) {
+    let LockTable { state } = move t
+    std.sync.Shared.release_mutex_with(move state) { move s =>
+        let LockState { locks: _, changed } = move s
+        changed.close()
+    }
+}
+
+/// Grants a shared lock. Waits while another transaction holds an exclusive lock.
+pub fn LockTable.s_lock(t: LockTable, blk: simpledb.file.BlockId) needs { std.sys.Clock } fails { simpledb.DbError } {
+    let deadline = simpledb.wait_deadline()
+    loop {
+        let blocked: Option<simpledb.Ticket> = t.state.with_mutex { mut s =>
+            let val = lock_val(s, blk)
+            if val < 0 {
+                .Some(s.changed.ticket())
+            } else {
+                s.locks.insert(blk.clone(), val + 1)
+                .None
+            }
+        }
+        match move blocked {
+            .None => return
+            .Some(ticket) => if !ticket.wait(deadline) { fail .LockAbort }
+        }
+    }
+}
+
+/// Grants an exclusive lock to a transaction that already holds a shared one. Waits while other
+/// transactions hold shared locks.
+pub fn LockTable.x_lock(t: LockTable, blk: simpledb.file.BlockId) needs { std.sys.Clock } fails { simpledb.DbError } {
+    let deadline = simpledb.wait_deadline()
+    loop {
+        let blocked: Option<simpledb.Ticket> = t.state.with_mutex { mut s =>
+            if lock_val(s, blk) > 1 {
+                .Some(s.changed.ticket())
+            } else {
+                s.locks.insert(blk.clone(), -1)
+                .None
+            }
+        }
+        match move blocked {
+            .None => return
+            .Some(ticket) => if !ticket.wait(deadline) { fail .LockAbort }
+        }
+    }
+}
+
+/// Releases a lock and wakes the waiting transactions.
+///
+/// Java wakes them only when the last lock on the block is gone, so a transaction that waits to
+/// upgrade its own shared lock sleeps until its time is up.
+pub fn LockTable.unlock(t: LockTable, blk: simpledb.file.BlockId) {
+    t.state.with_mutex { mut s =>
+        let val = lock_val(s, blk)
+        if val > 1 {
+            s.locks.insert(blk.clone(), val - 1)
+        } else {
+            let _ = s.locks.remove(blk)
+        }
+        s.changed.notify_all()
+    }
+}
+
+priv fn lock_val(s: LockState, blk: simpledb.file.BlockId) -> i32 {
+    s.locks.lookup(blk) ?? 0
+}

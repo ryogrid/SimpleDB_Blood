@@ -1,0 +1,23 @@
+namespace simpledb.parse
+
+/// What `Parser.update_cmd` returns. In Java it is an `Object`, and the planner asks for its class.
+pub enum UpdateCmd {
+    Insert(InsertData)
+    Delete(DeleteData)
+    Modify(ModifyData)
+    CreateTable(CreateTableData)
+    CreateView(CreateViewData)
+    CreateIndex(CreateIndexData)
+}
+
+/// The Java class name of the statement's data.
+pub fn UpdateCmd.class_name(c: UpdateCmd) -> str {
+    match c {
+        .Insert(_) => "simpledb.parse.InsertData"
+        .Delete(_) => "simpledb.parse.DeleteData"
+        .Modify(_) => "simpledb.parse.ModifyData"
+        .CreateTable(_) => "simpledb.parse.CreateTableData"
+        .CreateView(_) => "simpledb.parse.CreateViewData"
+        .CreateIndex(_) => "simpledb.parse.CreateIndexData"
+    }
+}

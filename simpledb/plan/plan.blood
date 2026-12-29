@@ -1,0 +1,113 @@
+namespace simpledb.plan
+
+/// A query plan: it knows its output schema, can estimate its cost, and can be opened as a scan.
+/// Java has an interface; here the enum lists its implementations.
+///
+/// Plans don't change after construction. Where Java shares a plan, it is cloned here.
+///
+/// Estimates use wrapping arithmetic, because Java's `int` wraps and the planners compare whatever
+/// comes out.
+pub enum Plan {
+    Table(Box<TablePlan>)
+    Select(Box<SelectPlan>)
+    Project(Box<ProjectPlan>)
+    Product(Box<ProductPlan>)
+    OptimizedProduct(Box<OptimizedProductPlan>)
+    IndexSelect(Box<simpledb.index.planner.IndexSelectPlan>)
+    IndexJoin(Box<simpledb.index.planner.IndexJoinPlan>)
+    Materialize(Box<simpledb.materialize.MaterializePlan>)
+    Sort(Box<simpledb.materialize.SortPlan>)
+    GroupBy(Box<simpledb.materialize.GroupByPlan>)
+    MergeJoin(Box<simpledb.materialize.MergeJoinPlan>)
+    MultibufferProduct(Box<simpledb.multibuffer.MultibufferProductPlan>)
+}
+
+/// Opens a scan. The caller closes it.
+pub fn Plan.open(p: Plan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    match p {
+        .Table(x) => x.view().open(mut tx)?
+        .Select(x) => x.view().open(mut tx)?
+        .Project(x) => x.view().open(mut tx)?
+        .Product(x) => x.view().open(mut tx)?
+        .OptimizedProduct(x) => x.view().open(mut tx)?
+        .IndexSelect(x) => x.view().open(mut tx)?
+        .IndexJoin(x) => x.view().open(mut tx)?
+        .Materialize(x) => x.view().open(mut tx)?
+        .Sort(x) => x.view().open(mut tx)?
+        .GroupBy(x) => x.view().open(mut tx)?
+        .MergeJoin(x) => x.view().open(mut tx)?
+        .MultibufferProduct(x) => x.view().open(mut tx)?
+    }
+}
+
+/// The estimated number of block accesses to read the scan to its end.
+pub fn Plan.blocks_accessed(p: Plan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } {
+    match p {
+        .Table(x) => x.view().blocks_accessed(tx)
+        .Select(x) => x.view().blocks_accessed(tx)?
+        .Project(x) => x.view().blocks_accessed(tx)?
+        .Product(x) => x.view().blocks_accessed(tx)?
+        .OptimizedProduct(x) => x.view().blocks_accessed(tx)?
+        .IndexSelect(x) => x.view().blocks_accessed(tx)?
+        .IndexJoin(x) => x.view().blocks_accessed(tx)?
+        .Materialize(x) => x.view().blocks_accessed(tx)?
+        .Sort(x) => x.view().blocks_accessed(tx)?
+        .GroupBy(x) => x.view().blocks_accessed(tx)?
+        .MergeJoin(x) => x.view().blocks_accessed(tx)?
+        .MultibufferProduct(x) => x.view().blocks_accessed(tx)?
+    }
+}
+
+/// The estimated number of records in the query's output table.
+pub fn Plan.records_output(p: Plan) -> i32 fails { simpledb.DbError } {
+    match p {
+        .Table(x) => x.view().records_output()
+        .Select(x) => x.view().records_output()?
+        .Project(x) => x.view().records_output()?
+        .Product(x) => x.view().records_output()?
+        .OptimizedProduct(x) => x.view().records_output()?
+        .IndexSelect(x) => x.view().records_output()
+        .IndexJoin(x) => x.view().records_output()?
+        .Materialize(x) => x.view().records_output()?
+        .Sort(x) => x.view().records_output()?
+        .GroupBy(x) => x.view().records_output()?
+        .MergeJoin(x) => x.view().records_output()?
+        .MultibufferProduct(x) => x.view().records_output()?
+    }
+}
+
+/// The estimated number of distinct values of a field in the output table.
+pub fn Plan.distinct_values(p: Plan, fldname: str) -> i32 fails { simpledb.DbError } {
+    match p {
+        .Table(x) => x.view().distinct_values(fldname)
+        .Select(x) => x.view().distinct_values(fldname)?
+        .Project(x) => x.view().distinct_values(fldname)?
+        .Product(x) => x.view().distinct_values(fldname)?
+        .OptimizedProduct(x) => x.view().distinct_values(fldname)?
+        .IndexSelect(x) => x.view().distinct_values(fldname)
+        .IndexJoin(x) => x.view().distinct_values(fldname)?
+        .Materialize(x) => x.view().distinct_values(fldname)?
+        .Sort(x) => x.view().distinct_values(fldname)?
+        .GroupBy(x) => x.view().distinct_values(fldname)?
+        .MergeJoin(x) => x.view().distinct_values(fldname)?
+        .MultibufferProduct(x) => x.view().distinct_values(fldname)?
+    }
+}
+
+/// The schema of the output table.
+pub fn Plan.schema(p: Plan) -> simpledb.record.Schema {
+    match p {
+        .Table(x) => x.view().schema()
+        .Select(x) => x.view().schema()
+        .Project(x) => x.view().schema()
+        .Product(x) => x.view().schema()
+        .OptimizedProduct(x) => x.view().schema()
+        .IndexSelect(x) => x.view().schema()
+        .IndexJoin(x) => x.view().schema()
+        .Materialize(x) => x.view().schema()
+        .Sort(x) => x.view().schema()
+        .GroupBy(x) => x.view().schema()
+        .MergeJoin(x) => x.view().schema()
+        .MultibufferProduct(x) => x.view().schema()
+    }
+}

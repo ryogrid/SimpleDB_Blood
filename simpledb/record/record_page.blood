@@ -1,0 +1,102 @@
+namespace simpledb.record
+
+/// Stores the records of one block, each in a slot that starts with an empty/inuse flag.
+pub struct RecordPage {
+    priv blk: simpledb.file.BlockId
+    priv layout: Layout
+}
+
+pub const EMPTY: i32 = 0
+pub const USED: i32 = 1
+
+/// Pins the block. Whoever creates the page unpins it.
+pub fn RecordPage.new(mut tx: simpledb.tx.Transaction, blk: simpledb.file.BlockId, layout: Layout) -> RecordPage needs { simpledb.System } fails { simpledb.DbError } {
+    tx.pin(blk)?
+    RecordPage { blk: blk.clone(), layout: layout.clone() }
+}
+
+pub fn RecordPage.get_int(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: i32, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let fldpos = field_position(rp, slot, fldname)?
+    tx.get_int(rp.blk, fldpos)?
+}
+
+pub fn RecordPage.get_string(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: i32, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    let fldpos = field_position(rp, slot, fldname)?
+    tx.get_string(rp.blk, fldpos)?
+}
+
+pub fn RecordPage.set_int(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: i32, fldname: str, val: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    let fldpos = field_position(rp, slot, fldname)?
+    tx.set_int(rp.blk, fldpos, val, true)?
+}
+
+pub fn RecordPage.set_string(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: i32, fldname: str, val: str) needs { simpledb.System } fails { simpledb.DbError } {
+    let fldpos = field_position(rp, slot, fldname)?
+    tx.set_string(rp.blk, fldpos, val, true)?
+}
+
+pub fn RecordPage.delete(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    set_flag(rp, mut tx, slot, EMPTY)?
+}
+
+/// Lays out empty records in a new block. The old contents mean nothing, so the changes are not
+/// logged.
+pub fn RecordPage.format(rp: RecordPage, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    let slot: i32 = 0
+    while is_valid_slot(rp, tx, slot)? {
+        tx.set_int(rp.blk, offset(rp, slot), EMPTY, false)?
+        let sch = rp.layout.schema()
+        for fldname in sch.fields() {
+            let fldpos = field_position(rp, slot, fldname)?
+            if sch.field_type(fldname)? == INTEGER {
+                tx.set_int(rp.blk, fldpos, 0, false)?
+            } else {
+                tx.set_string(rp.blk, fldpos, "", false)?
+            }
+        }
+        slot += 1
+    }
+}
+
+/// The next used slot after `slot`, or -1.
+pub fn RecordPage.next_after(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: i32) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    search_after(rp, mut tx, slot, USED)?
+}
+
+/// Marks the next empty slot after `slot` as used and returns it, or -1.
+pub fn RecordPage.insert_after(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: i32) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let newslot = search_after(rp, mut tx, slot, EMPTY)?
+    if newslot >= 0 { set_flag(rp, mut tx, newslot, USED)? }
+    newslot
+}
+
+pub fn RecordPage.block(rp: RecordPage) -> view simpledb.file.BlockId { rp.blk }
+
+pub fn RecordPage.layout(rp: RecordPage) -> view Layout { rp.layout }
+
+priv fn set_flag(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: i32, flag: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    tx.set_int(rp.blk, offset(rp, slot), flag, true)?
+}
+
+priv fn search_after(rp: RecordPage, mut tx: simpledb.tx.Transaction, after: i32, flag: i32) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let slot = after + 1
+    while is_valid_slot(rp, tx, slot)? {
+        if tx.get_int(rp.blk, offset(rp, slot))? == flag { return slot }
+        slot += 1
+    }
+    -1
+}
+
+priv fn is_valid_slot(rp: RecordPage, tx: simpledb.tx.Transaction, slot: i32) -> bool fails { simpledb.DbError } {
+    // With slots of size 0, Java never gets to the end of the page.
+    if rp.layout.slot_size() == 0 { fail simpledb.DbError.runtime("the table has no slots") }
+    offset(rp, slot + 1) <= tx.block_size()
+}
+
+priv fn offset(rp: RecordPage, slot: i32) -> i32 {
+    std.i32.wrapping_mul(slot, rp.layout.slot_size())
+}
+
+priv fn field_position(rp: RecordPage, slot: i32, fldname: str) -> i32 fails { simpledb.DbError } {
+    std.i32.wrapping_add(offset(rp, slot), rp.layout.offset(fldname)?)
+}

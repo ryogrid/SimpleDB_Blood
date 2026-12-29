@@ -1,0 +1,130 @@
+namespace simpledb.record
+
+/// Provides the abstraction of an arbitrarily large array of records, stored in the blocks of a
+/// file.
+pub struct TableScan {
+    priv rp: RecordPage
+    priv filename: str
+    priv currentslot: i32
+}
+
+/// Opens the table, and gives it a first block if it has none.
+pub fn TableScan.new(mut tx: simpledb.tx.Transaction, tblname: str, layout: Layout) -> TableScan needs { simpledb.System } fails { simpledb.DbError } {
+    let filename = "$tblname.tbl"
+    let rp = if tx.size(filename)? == 0 {
+        new_block(mut tx, filename, layout)?
+    } else {
+        RecordPage.new(mut tx, simpledb.file.BlockId.new(filename, 0), layout)?
+    }
+    TableScan { rp, filename, currentslot: -1 }
+}
+
+// Methods that implement Scan
+
+pub fn TableScan.before_first(mut ts: TableScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    move_to_block(mut ts, mut tx, 0)?
+}
+
+pub fn TableScan.next(mut ts: TableScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    ts.currentslot = ts.rp.next_after(mut tx, ts.currentslot)?
+    while ts.currentslot < 0 {
+        if at_last_block(ts, mut tx)? { return false }
+        move_to_block(mut ts, mut tx, ts.rp.block().number() + 1)?
+        ts.currentslot = ts.rp.next_after(mut tx, ts.currentslot)?
+    }
+    true
+}
+
+pub fn TableScan.get_int(ts: TableScan, mut tx: simpledb.tx.Transaction, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    ts.rp.get_int(mut tx, ts.currentslot, fldname)?
+}
+
+pub fn TableScan.get_string(ts: TableScan, mut tx: simpledb.tx.Transaction, fldname: str) -> str needs { simpledb.System } fails { simpledb.DbError } {
+    ts.rp.get_string(mut tx, ts.currentslot, fldname)?
+}
+
+pub fn TableScan.get_val(ts: TableScan, mut tx: simpledb.tx.Transaction, fldname: str) -> simpledb.query.Constant needs { simpledb.System } fails { simpledb.DbError } {
+    if ts.rp.layout().schema().field_type(fldname)? == INTEGER {
+        .Int(ts.get_int(mut tx, fldname)?)
+    } else {
+        .Str(ts.get_string(mut tx, fldname)?)
+    }
+}
+
+pub fn TableScan.has_field(ts: TableScan, fldname: str) -> bool {
+    ts.rp.layout().schema().has_field(fldname)
+}
+
+pub fn TableScan.close(ts: TableScan, mut tx: simpledb.tx.Transaction) fails { simpledb.DbError } {
+    tx.unpin(ts.rp.block())?
+}
+
+// Methods that implement UpdateScan
+
+pub fn TableScan.set_int(ts: TableScan, mut tx: simpledb.tx.Transaction, fldname: str, val: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    ts.rp.set_int(mut tx, ts.currentslot, fldname, val)?
+}
+
+pub fn TableScan.set_string(ts: TableScan, mut tx: simpledb.tx.Transaction, fldname: str, val: str) needs { simpledb.System } fails { simpledb.DbError } {
+    ts.rp.set_string(mut tx, ts.currentslot, fldname, val)?
+}
+
+pub fn TableScan.set_val(ts: TableScan, mut tx: simpledb.tx.Transaction, fldname: str, val: simpledb.query.Constant) needs { simpledb.System } fails { simpledb.DbError } {
+    if ts.rp.layout().schema().field_type(fldname)? == INTEGER {
+        ts.set_int(mut tx, fldname, val.as_int()?)?
+    } else {
+        ts.set_string(mut tx, fldname, val.as_string()?)?
+    }
+}
+
+/// Moves to an empty slot after the current record, adding a block to the file if there is none.
+pub fn TableScan.insert(mut ts: TableScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    if ts.rp.layout().slot_size() > tx.block_size() {
+        // Java appends one block after the other in search of a slot.
+        fail simpledb.DbError.runtime("a record of ${ts.filename} does not fit into a block")
+    }
+    ts.currentslot = ts.rp.insert_after(mut tx, ts.currentslot)?
+    while ts.currentslot < 0 {
+        if at_last_block(ts, mut tx)? {
+            ts.close(mut tx)?
+            ts.rp = new_block(mut tx, ts.filename, ts.rp.layout())?
+            ts.currentslot = -1
+        } else {
+            move_to_block(mut ts, mut tx, ts.rp.block().number() + 1)?
+        }
+        ts.currentslot = ts.rp.insert_after(mut tx, ts.currentslot)?
+    }
+}
+
+pub fn TableScan.delete(ts: TableScan, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    ts.rp.delete(mut tx, ts.currentslot)?
+}
+
+pub fn TableScan.move_to_rid(mut ts: TableScan, mut tx: simpledb.tx.Transaction, rid: RID) needs { simpledb.System } fails { simpledb.DbError } {
+    move_to_block(mut ts, mut tx, rid.block_number())?
+    ts.currentslot = rid.slot()
+}
+
+pub fn TableScan.get_rid(ts: TableScan) -> RID {
+    RID.new(ts.rp.block().number(), ts.currentslot)
+}
+
+// Private auxiliary methods
+
+priv fn move_to_block(mut ts: TableScan, mut tx: simpledb.tx.Transaction, blknum: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    ts.close(mut tx)?
+    ts.rp = RecordPage.new(mut tx, simpledb.file.BlockId.new(ts.filename, blknum), ts.rp.layout())?
+    ts.currentslot = -1
+}
+
+/// Appends a formatted block to the file. (`moveToNewBlock` in Java.)
+priv fn new_block(mut tx: simpledb.tx.Transaction, filename: str, layout: Layout) -> RecordPage needs { simpledb.System } fails { simpledb.DbError } {
+    let blk = tx.append(filename)?
+    let rp = RecordPage.new(mut tx, blk, layout)?
+    rp.format(mut tx)?
+    rp
+}
+
+priv fn at_last_block(ts: TableScan, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    ts.rp.block().number() == tx.size(ts.filename)? - 1
+}

@@ -1,0 +1,48 @@
+/// Appends log records and reads them back, newest first.
+namespace simpledb.log.log_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("logtest", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let lm = db.log_mgr()
+
+    print_log_records(lm, "The initial empty log file:")? //print an empty log file
+    simpledb.println("done")
+    create_records(lm, 1, 35)?
+    print_log_records(lm, "The log file now has these records:")?
+    create_records(lm, 36, 70)?
+    lm.flush(65)?
+    print_log_records(lm, "The log file now has these records:")?
+}
+
+priv fn print_log_records(lm: simpledb.log.LogMgr, msg: str) needs { simpledb.System } fails { simpledb.DbError } {
+    simpledb.println(msg)
+    let iter = lm.iterator()?
+    while lm.has_next(iter) {
+        let p = simpledb.file.Page.from_bytes(lm.next(mut iter)?)
+        let s = p.get_string(0)?
+        let npos = simpledb.file.Page.max_length(simpledb.java.length(s))
+        let val = p.get_int(npos)?
+        simpledb.println("[$s, $val]")
+    }
+    simpledb.println("")
+}
+
+priv fn create_records(lm: simpledb.log.LogMgr, start: i32, end: i32) needs { simpledb.System } fails { simpledb.DbError } {
+    simpledb.print("Creating records: ")
+    for i in start..end + 1 {
+        let rec = create_log_record("record$i", i + 100)?
+        let lsn = lm.append(rec)?
+        simpledb.print("$lsn ")
+    }
+    simpledb.println("")
+}
+
+/// Creates a log record that has two values: a string and an integer.
+priv fn create_log_record(s: str, n: i32) -> Vec<u8> fails { simpledb.DbError } {
+    let npos = simpledb.file.Page.max_length(simpledb.java.length(s))
+    let p = simpledb.file.Page.new(npos + simpledb.file.INT_BYTES)
+    p.set_string(0, s)?
+    p.set_int(npos, n)?
+    simpledb.file.Page.into_bytes(move p)
+}

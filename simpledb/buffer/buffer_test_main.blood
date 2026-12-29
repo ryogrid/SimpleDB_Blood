@@ -1,0 +1,26 @@
+/// Changes a block in the buffer pool twice. Only the first change reaches the disk.
+namespace simpledb.buffer.buffer_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("buffertest", 400, 3)? // only 3 buffers
+    defer simpledb.server.SimpleDB.close(move db)
+    let bm = db.buffer_mgr()
+
+    let buff1 = bm.pin(block(1))?
+    let n = bm.get_int(buff1, 80)?
+    bm.set_int(buff1, 80, n + 1)?
+    bm.set_modified(buff1, 1, 0) //placeholder values
+    simpledb.println("The new value is ${n + 1}")
+    bm.unpin(buff1)
+    // One of these pins will flush buff1 to disk:
+    let buff2 = bm.pin(block(2))?
+    let _ = bm.pin(block(3))?
+    let _ = bm.pin(block(4))?
+
+    bm.unpin(buff2)
+    buff2 = bm.pin(block(1))?
+    bm.set_int(buff2, 80, 9999)? // This modification
+    bm.set_modified(buff2, 1, 0) // won't get written to disk.
+}
+
+priv fn block(n: i32) -> simpledb.file.BlockId { simpledb.file.BlockId.new("testfile", n) }

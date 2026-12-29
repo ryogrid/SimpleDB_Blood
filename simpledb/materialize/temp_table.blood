@@ -1,0 +1,29 @@
+namespace simpledb.materialize
+
+/// A table that is not registered in the catalog. Its name is `temp` and a number. `FileMgr`
+/// deletes such files at the next start.
+pub struct TempTable {
+    priv tblname: str
+    priv layout: simpledb.record.Layout
+}
+
+/// Allocates a name for a new temporary table.
+///
+/// It skips a name whose file has contents. Recovery can bring such a file back, and Java would
+/// then find the old records in the new table.
+pub fn TempTable.new(mut tx: simpledb.tx.Transaction, sch: simpledb.record.Schema) -> TempTable needs { simpledb.System } fails { simpledb.DbError } {
+    let layout = simpledb.record.Layout.new(sch)?
+    let tblname = next_table_name(tx)
+    while tx.size("$tblname.tbl")? > 0 { tblname = next_table_name(tx) }
+    TempTable { tblname, layout }
+}
+
+pub fn TempTable.open(tt: TempTable, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    .Table(Box.new(simpledb.record.TableScan.new(mut tx, tt.tblname, tt.layout)?))
+}
+
+pub fn TempTable.table_name(tt: TempTable) -> str { tt.tblname.clone() }
+
+pub fn TempTable.get_layout(tt: TempTable) -> view simpledb.record.Layout { tt.layout }
+
+priv fn next_table_name(tx: simpledb.tx.Transaction) -> str { "temp${tx.next_table_number()}" }

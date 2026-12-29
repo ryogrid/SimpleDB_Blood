@@ -1,0 +1,62 @@
+/// Inserts and deletes a student in the database `studentdb`, and maintains the indexes by hand.
+namespace simpledb.index.index_update_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("studentdb")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let mdm = db.md_mgr()?
+    let studentplan: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, "student", mdm)?))
+    let studentscan = studentplan.open(mut tx)?
+
+    // Open all indexes for STUDENT.
+    let fldnames: Vec<str> = []
+    let indexes: Vec<simpledb.index.Index> = []
+    for ii in mdm.get_index_info("student", mut tx)?.values_view() {
+        fldnames.push(ii.field_name())
+        indexes.push(ii.open(mut tx)?)
+    }
+
+    // Task 1: insert a new STUDENT record for Sam
+    //    First, insert the record into STUDENT.
+    studentscan.insert(mut tx)?
+    studentscan.set_int(mut tx, "sid", 11)?
+    studentscan.set_string(mut tx, "sname", "sam")?
+    studentscan.set_int(mut tx, "gradyear", 2023)?
+    studentscan.set_int(mut tx, "majorid", 30)?
+
+    //    Then insert a record into each of the indexes.
+    let datarid = studentscan.get_rid()?
+    for i in 0..indexes.len() {
+        let dataval = studentscan.get_val(mut tx, fldnames[i])?
+        indexes[i].insert(mut tx, dataval, datarid)?
+    }
+
+    // Task 2: find and delete Joe's record
+    studentscan.before_first(mut tx)?
+    while studentscan.next(mut tx)? {
+        if studentscan.get_string(mut tx, "sname")? == "joe" {
+            // First, delete the index records for Joe.
+            let joe_rid = studentscan.get_rid()?
+            for i in 0..indexes.len() {
+                let dataval = studentscan.get_val(mut tx, fldnames[i])?
+                indexes[i].delete(mut tx, dataval, joe_rid)?
+            }
+
+            // Then delete Joe's record in STUDENT.
+            studentscan.delete(mut tx)?
+            break
+        }
+    }
+
+    // Print the records to verify the updates.
+    studentscan.before_first(mut tx)?
+    while studentscan.next(mut tx)? {
+        simpledb.println("${studentscan.get_string(mut tx, "sname")?} ${studentscan.get_int(mut tx, "sid")?}")
+    }
+    studentscan.close(mut tx)?
+
+    for i in 0..indexes.len() { indexes[i].close(mut tx)? }
+    tx.commit()?
+}

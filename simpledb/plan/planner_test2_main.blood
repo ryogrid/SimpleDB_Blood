@@ -1,0 +1,32 @@
+/// Creates, fills and joins two tables with SQL statements.
+namespace simpledb.plan.planner_test2
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("plannertest2")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let planner = db.planner()
+
+    let _ = planner.execute_update("create table T1(A int, B varchar(9))", db.md_mgr()?, mut tx)?
+    let n: i32 = 200
+    simpledb.println("Inserting $n records into T1.")
+    for a in 0..n {
+        let _ = planner.execute_update("insert into T1(A,B) values($a, 'bbb$a')", db.md_mgr()?, mut tx)?
+    }
+
+    let _ = planner.execute_update("create table T2(C int, D varchar(9))", db.md_mgr()?, mut tx)?
+    simpledb.println("Inserting $n records into T2.")
+    for i in 0..n {
+        let c = n - i - 1
+        let _ = planner.execute_update("insert into T2(C,D) values($c, 'ddd$c')", db.md_mgr()?, mut tx)?
+    }
+
+    let p = planner.create_query_plan("select B,D from T1,T2 where A=C", db.md_mgr()?, mut tx)?
+    let s = p.open(mut tx)?
+    while s.next(mut tx)? {
+        simpledb.println("${s.get_string(mut tx, "b")?} ${s.get_string(mut tx, "d")?}")
+    }
+    s.close(mut tx)?
+    tx.commit()?
+}

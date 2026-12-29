@@ -1,0 +1,28 @@
+namespace simpledb.tx.recovery
+
+/// The log record for a commit.
+@derive(Copy)
+pub struct CommitRecord {
+    priv txnum: i32
+}
+
+pub fn CommitRecord.from_page(p: simpledb.file.Page) -> CommitRecord fails { simpledb.DbError } {
+    CommitRecord { txnum: p.get_int(simpledb.file.INT_BYTES)? }
+}
+
+pub fn CommitRecord.op(_r: CommitRecord) -> i32 { COMMIT }
+
+pub fn CommitRecord.tx_number(r: CommitRecord) -> i32 { r.txnum }
+
+/// Does nothing, because the record holds no undo information.
+pub fn CommitRecord.undo(_r: CommitRecord, mut _tx: simpledb.tx.Transaction) {}
+
+pub fn CommitRecord.to_text(r: CommitRecord) -> str { "<COMMIT ${r.txnum}>" }
+
+/// Appends the record to the log: the operator, then the transaction number. Returns its LSN.
+pub fn CommitRecord.write_to_log(lm: simpledb.log.LogMgr, txnum: i32) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
+    let p = simpledb.file.Page.new(2 * simpledb.file.INT_BYTES)
+    p.set_int(0, COMMIT)?
+    p.set_int(simpledb.file.INT_BYTES, txnum)?
+    lm.append(p.into_bytes())?
+}

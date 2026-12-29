@@ -1,0 +1,70 @@
+namespace simpledb.index.btree
+
+/// A B-tree directory block. Its flag is its level; level 0 points to leaves.
+pub struct BTreeDir {
+    priv layout: simpledb.record.Layout
+    priv contents: BTPage
+    priv filename: str
+}
+
+pub fn BTreeDir.new(mut tx: simpledb.tx.Transaction, blk: simpledb.file.BlockId, layout: simpledb.record.Layout) -> BTreeDir needs { simpledb.System } fails { simpledb.DbError } {
+    BTreeDir { layout: layout.clone(), contents: BTPage.new(mut tx, blk, layout)?, filename: blk.file_name() }
+}
+
+pub fn BTreeDir.close(mut d: BTreeDir, mut tx: simpledb.tx.Transaction) fails { simpledb.DbError } {
+    d.contents.close(mut tx)?
+}
+
+/// The number of the leaf block that contains the search key. Moves down the tree.
+pub fn BTreeDir.search(mut d: BTreeDir, mut tx: simpledb.tx.Transaction, searchkey: simpledb.query.Constant) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let childblk = find_child_block(d, mut tx, searchkey)?
+    while d.contents.get_flag(mut tx)? > 0 {
+        d.contents.close(mut tx)?
+        d.contents = BTPage.new(mut tx, childblk, d.layout)?
+        childblk = find_child_block(d, mut tx, searchkey)?
+    }
+    childblk.number()
+}
+
+/// Gives the B-tree a new root. The root must stay in block 0, so the old contents move to a new
+/// block, and the root gets an entry for it and the given one.
+pub fn BTreeDir.make_new_root(d: BTreeDir, mut tx: simpledb.tx.Transaction, e: DirEntry) needs { simpledb.System } fails { simpledb.DbError } {
+    let firstval = d.contents.get_data_val(mut tx, 0)?
+    let level = d.contents.get_flag(mut tx)?
+    let newblk = d.contents.split(mut tx, 0, level)? // transfers all the records
+    let oldroot = DirEntry.new(move firstval, newblk.number())
+    let _ = insert_entry(d, mut tx, oldroot)?
+    let _ = insert_entry(d, mut tx, e)?
+    d.contents.set_flag(mut tx, level + 1)?
+}
+
+/// Inserts an entry into the subtree. If this block splits, returns the entry for the new block.
+pub fn BTreeDir.insert(d: BTreeDir, mut tx: simpledb.tx.Transaction, e: DirEntry) -> Option<DirEntry> needs { simpledb.System } fails { simpledb.DbError } {
+    if d.contents.get_flag(mut tx)? == 0 { return insert_entry(d, mut tx, e)? }
+    let childblk = find_child_block(d, mut tx, e.data_val())?
+    let child = BTreeDir.new(mut tx, childblk, d.layout)?
+    let myentry = child.insert(mut tx, e)?
+    child.close(mut tx)?
+    if myentry is .Some(entry) { insert_entry(d, mut tx, entry)? } else { .None }
+}
+
+priv fn insert_entry(d: BTreeDir, mut tx: simpledb.tx.Transaction, e: DirEntry) -> Option<DirEntry> needs { simpledb.System } fails { simpledb.DbError } {
+    let newslot = 1 + d.contents.find_slot_before(mut tx, e.data_val())?
+    d.contents.insert_dir(mut tx, newslot, e.data_val(), e.block_number())?
+    if !d.contents.is_full(mut tx)? { return .None }
+    // The page is full, so split it.
+    let level = d.contents.get_flag(mut tx)?
+    let splitpos = d.contents.get_num_recs(mut tx)? / 2
+    let splitval = d.contents.get_data_val(mut tx, splitpos)?
+    let newblk = d.contents.split(mut tx, splitpos, level)?
+    .Some(DirEntry.new(move splitval, newblk.number()))
+}
+
+/// The child whose range contains the key. As in Java, this may look at the slot after the last
+/// record. A block always has room for it.
+priv fn find_child_block(d: BTreeDir, mut tx: simpledb.tx.Transaction, searchkey: simpledb.query.Constant) -> simpledb.file.BlockId needs { simpledb.System } fails { simpledb.DbError } {
+    let slot = d.contents.find_slot_before(mut tx, searchkey)?
+    if d.contents.get_data_val(mut tx, slot + 1)? == searchkey { slot += 1 }
+    let blknum = d.contents.get_child_num(mut tx, slot)?
+    simpledb.file.BlockId.new(d.filename, blknum)
+}

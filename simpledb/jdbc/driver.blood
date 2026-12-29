@@ -1,0 +1,21 @@
+namespace simpledb.jdbc
+
+/// The services a client program needs: those of the engine for an embedded database, and the
+/// network for a server.
+pub bundle Client = { simpledb.System, std.sys.Net, std.sys.Dns }
+
+/// The two drivers. `java.sql.Driver` is an interface, and `DriverAdapter` implements the methods
+/// that SimpleDB doesn't support. Here, only those exist that it does support.
+@derive(Copy, Eq, Show)
+pub enum Driver {
+    Embedded
+    Network
+}
+
+/// Opens a connection. Any failure is an `SQLException`.
+pub fn Driver.connect(d: Driver, url: str) -> Connection needs { simpledb.jdbc.Client } fails { simpledb.DbError } {
+    match d {
+        .Embedded => .Embedded(simpledb.jdbc.embedded.EmbeddedDriver.connect(url)?)
+        .Network => .Network(simpledb.jdbc.network.NetworkDriver.connect(url)?)
+    }
+}

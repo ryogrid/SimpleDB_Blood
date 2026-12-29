@@ -1,0 +1,127 @@
+namespace simpledb.jdbc.network
+
+// What client and server say to each other. This replaces Java RMI and the five `Remote*` interfaces,
+// whose methods became operation codes.
+//
+// The client sends a request and waits for its reply. Both are frames: a length and a body.
+// Integers are 4 bytes, big-endian. Strings are a length in bytes and UTF-8. The body of a request is
+// an operation code and its arguments. The body of a reply is `REPLY_OK` and the result, or
+// `REPLY_FAILED` and the text of the exception.
+//
+// There is no operation for `createStatement` and for closing a statement, because statements have no
+// state on the server. The metadata of a result set travels in one piece instead of one call for each
+// value.
+
+/// The server's port, which is the default port of an RMI registry.
+pub const PORT: u16 = 1099
+
+/// The first request of every connection sends this text.
+pub const GREETING: str = "SimpleDB/Blood 1"
+
+/// The largest body that either side accepts.
+pub const MAX_FRAME: i32 = 1048576
+
+/// `RemoteDriver.connect`: greeting -> nothing
+pub const OP_CONNECT: i32 = 1
+/// `RemoteConnection.close`: nothing -> nothing. The server then closes the socket.
+pub const OP_CLOSE: i32 = 2
+/// `RemoteStatement.executeQuery`: query -> result set number
+pub const OP_EXECUTE_QUERY: i32 = 3
+/// `RemoteStatement.executeUpdate`: command -> number of records
+pub const OP_EXECUTE_UPDATE: i32 = 4
+/// `RemoteResultSet.next`: result set number -> 0 or 1
+pub const OP_NEXT: i32 = 5
+/// `RemoteResultSet.getInt`: result set number, field name -> integer
+pub const OP_GET_INT: i32 = 6
+/// `RemoteResultSet.getString`: result set number, field name -> string
+pub const OP_GET_STRING: i32 = 7
+/// `RemoteResultSet.getMetaData`: result set number -> number of columns, and for each its name, type
+/// and display size
+pub const OP_GET_META_DATA: i32 = 8
+/// `RemoteResultSet.close`: result set number -> nothing
+pub const OP_CLOSE_RESULT_SET: i32 = 9
+
+pub const REPLY_OK: i32 = 0
+pub const REPLY_FAILED: i32 = 1
+
+/// The body of a frame, while it is being built or read.
+pub struct Message {
+    priv bytes: Vec<u8>
+    priv pos: u64
+}
+
+/// A message that starts with an operation or reply code.
+pub fn Message.new(code: i32) -> Message {
+    let m = Message { bytes: [], pos: 0 }
+    m.put_int(code)
+    m
+}
+
+pub fn Message.put_int(mut m: Message, n: i32) {
+    let bits = n.to_u32()
+    for shift in [24u32, 16, 8, 0] { m.bytes.push(((bits >> shift) & 0xFF).to_u8()) }
+}
+
+pub fn Message.put_string(mut m: Message, s: str) {
+    m.put_int(s.len().to_i32())
+    m.bytes.push_bytes(std.bytes.of_str(s))
+}
+
+pub fn Message.get_int(mut m: Message) -> i32 fails { simpledb.DbError } {
+    if m.bytes.len() - m.pos < 4 { fail malformed() }
+    let bits: u32 = 0
+    for _ in 0..4 {
+        bits = (bits << 8) | m.bytes[m.pos].to_u32()
+        m.pos += 1
+    }
+    bits.to_i32()
+}
+
+pub fn Message.get_string(mut m: Message) -> str fails { simpledb.DbError } {
+    let n = m.get_int()?
+    if n < 0 || m.bytes.len() - m.pos < n.to_u64() { fail malformed() }
+    let end = m.pos + n.to_u64()
+    let s = std.text.from_utf8(m.bytes.slice(m.pos, end)) catch { _ => fail malformed() }
+    m.pos = end
+    s
+}
+
+/// Sends a message as one frame.
+pub fn Message.send(m: Message, sock: std.os.Fd) needs { std.sys.Net } fails { simpledb.DbError } {
+    if m.bytes.len() > MAX_FRAME.to_u64() { fail simpledb.DbError.runtime("the message is too long") }
+    let head = Message { bytes: [], pos: 0 }
+    head.put_int(m.bytes.len().to_i32())
+    head.bytes.push_bytes(m.bytes.view_of())
+    std.sys.Net.send(sock, head.bytes.view_of()) catch { e => fail connection_error("$e") }
+}
+
+/// Receives the next frame, or `None` if the other side has closed the connection between two
+/// frames.
+pub fn Message.receive(sock: std.os.Fd) -> Option<Message> needs { std.sys.Net } fails { simpledb.DbError } {
+    let head = receive_bytes(sock, 4)?
+    if head.len() == 0 { return .None }
+    let length = Message { bytes: move head, pos: 0 }
+    let n = length.get_int()?
+    if n < 0 || n > MAX_FRAME { fail malformed() }
+    let body = receive_bytes(sock, n.to_u64())?
+    if body.len() != n.to_u64() { fail connection_error("connection closed") }
+    .Some(Message { bytes: move body, pos: 0 })
+}
+
+/// Reads exactly `n` bytes, or none if the connection was closed before the first one.
+priv fn receive_bytes(sock: std.os.Fd, n: u64) -> Vec<u8> needs { std.sys.Net } fails { simpledb.DbError } {
+    let buf = std.bytes.Bytes.new()
+    while buf.len() < n {
+        let got = std.sys.Net.recv_upto(sock, mut buf, n - buf.len()) catch { e => fail connection_error("$e") }
+        if got == 0 {
+            if buf.len() == 0 { return [] }
+            fail connection_error("connection closed")
+        }
+    }
+    buf.view_of().to_vec()
+}
+
+/// A transport failure, in the place of `java.rmi.RemoteException`.
+pub fn connection_error(detail: str) -> simpledb.DbError { .Runtime("java.rmi.RemoteException: $detail") }
+
+priv fn malformed() -> simpledb.DbError { connection_error("malformed message") }

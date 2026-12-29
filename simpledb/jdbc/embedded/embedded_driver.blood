@@ -1,0 +1,14 @@
+namespace simpledb.jdbc.embedded
+
+/// The driver for a database inside the program.
+@derive(Copy)
+pub struct EmbeddedDriver {}
+
+/// Opens the database that the URL names, for example `jdbc:simpledb:studentdb`. The name is that of
+/// its directory.
+///
+/// The connection owns the open database, so one directory can have only one embedded connection at
+/// a time.
+pub fn EmbeddedDriver.connect(url: str) -> EmbeddedConnection needs { simpledb.System } fails { simpledb.DbError } {
+    EmbeddedConnection.new(simpledb.server.SimpleDB.new(url.replace("jdbc:simpledb:", ""))?)?
+}

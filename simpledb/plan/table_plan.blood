@@ -1,0 +1,26 @@
+namespace simpledb.plan
+
+/// The plan of a table.
+pub struct TablePlan {
+    priv tblname: str
+    priv layout: simpledb.record.Layout
+    priv si: simpledb.metadata.StatInfo
+}
+
+pub fn TablePlan.new(mut tx: simpledb.tx.Transaction, tblname: str, md: simpledb.metadata.MetadataMgr) -> TablePlan needs { simpledb.System } fails { simpledb.DbError } {
+    let layout = md.get_layout(tblname, mut tx)?
+    let si = md.get_stat_info(tblname, layout, mut tx)?
+    TablePlan { tblname: tblname.clone(), layout, si }
+}
+
+pub fn TablePlan.open(p: TablePlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    .Table(Box.new(simpledb.record.TableScan.new(mut tx, p.tblname, p.layout)?))
+}
+
+pub fn TablePlan.blocks_accessed(p: TablePlan, _tx: simpledb.tx.Transaction) -> i32 { p.si.blocks_accessed() }
+
+pub fn TablePlan.records_output(p: TablePlan) -> i32 { p.si.records_output() }
+
+pub fn TablePlan.distinct_values(p: TablePlan, fldname: str) -> i32 { p.si.distinct_values(fldname) }
+
+pub fn TablePlan.schema(p: TablePlan) -> simpledb.record.Schema { p.layout.schema().to_owned() }

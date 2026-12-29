@@ -1,0 +1,31 @@
+namespace simpledb.jdbc.embedded
+
+/// The metadata of a result set. Columns are numbered from 1.
+pub struct EmbeddedMetaData {
+    priv sch: simpledb.record.Schema
+}
+
+pub fn EmbeddedMetaData.new(sch: simpledb.record.Schema) -> EmbeddedMetaData { EmbeddedMetaData { sch: sch.clone() } }
+
+pub fn EmbeddedMetaData.get_column_count(md: EmbeddedMetaData) -> i32 { md.sch.fields().len().to_i32() }
+
+pub fn EmbeddedMetaData.get_column_name(md: EmbeddedMetaData, column: i32) -> str fails { simpledb.DbError } {
+    let count = md.get_column_count()
+    if column < 1 || column > count {
+        fail .Runtime("java.lang.IndexOutOfBoundsException: Index ${std.i32.wrapping_sub(column, 1)} out of bounds for length $count")
+    }
+    md.sch.fields()[(column - 1).to_u64()].clone()
+}
+
+/// The type as a `java.sql.Types` code.
+pub fn EmbeddedMetaData.get_column_type(md: EmbeddedMetaData, column: i32) -> i32 fails { simpledb.DbError } {
+    md.sch.field_type(md.get_column_name(column)?)?
+}
+
+/// The number of characters needed to display the column: the longer of the field name and the
+/// values, plus one. An integer counts as 6 characters.
+pub fn EmbeddedMetaData.get_column_display_size(md: EmbeddedMetaData, column: i32) -> i32 fails { simpledb.DbError } {
+    let fldname = md.get_column_name(column)?
+    let fldlength: i32 = if md.sch.field_type(fldname)? == simpledb.record.INTEGER { 6 } else { md.sch.length(fldname)? }
+    std.i32.wrapping_add(std.num.max(simpledb.java.length(fldname), fldlength), 1)
+}

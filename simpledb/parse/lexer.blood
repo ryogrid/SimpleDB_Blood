@@ -1,0 +1,76 @@
+namespace simpledb.parse
+
+/// The lexical analyzer.
+pub struct Lexer {
+    priv tok: StreamTokenizer
+}
+
+pub const KEYWORDS: Vec<str> = [
+    "select", "from", "where", "and", "insert", "into", "values", "delete", "update", "set",
+    "create", "table", "int", "varchar", "view", "as", "index", "on",
+]
+
+/// Creates a lexical analyzer for an SQL statement.
+pub fn Lexer.new(s: str) -> Lexer {
+    let tok = StreamTokenizer.new(s, true)
+    let _ = tok.next_token()
+    Lexer { tok }
+}
+
+// Methods to check the status of the current token
+
+pub fn Lexer.match_delim(l: Lexer, d: u32) -> bool {
+    l.tok.ttype == d.to_i32()
+}
+
+pub fn Lexer.match_int_constant(l: Lexer) -> bool { l.tok.ttype == TT_NUMBER }
+
+pub fn Lexer.match_string_constant(l: Lexer) -> bool { l.match_delim('\'') }
+
+pub fn Lexer.match_keyword(l: Lexer, w: str) -> bool { l.tok.ttype == TT_WORD && l.tok.sval == w }
+
+/// Whether the current token is a legal identifier.
+pub fn Lexer.match_id(l: Lexer) -> bool { l.tok.ttype == TT_WORD && !is_keyword(l.tok.sval) }
+
+// Methods to "eat" the current token. Each fails if the token is not the wanted one, and otherwise
+// moves to the next token.
+
+pub fn Lexer.eat_delim(mut l: Lexer, d: u32) fails { simpledb.DbError } {
+    if !l.match_delim(d) { fail .BadSyntax }
+    let _ = l.tok.next_token()
+}
+
+pub fn Lexer.eat_int_constant(mut l: Lexer) -> i32 fails { simpledb.DbError } {
+    if !l.match_int_constant() { fail .BadSyntax }
+    // Saturates, like Java's cast from double.
+    let i = l.tok.nval.to_i32()
+    let _ = l.tok.next_token()
+    i
+}
+
+/// Constants are not converted to lower case.
+pub fn Lexer.eat_string_constant(mut l: Lexer) -> str fails { simpledb.DbError } {
+    if !l.match_string_constant() { fail .BadSyntax }
+    take_text(mut l)
+}
+
+pub fn Lexer.eat_keyword(mut l: Lexer, w: str) fails { simpledb.DbError } {
+    if !l.match_keyword(w) { fail .BadSyntax }
+    let _ = l.tok.next_token()
+}
+
+pub fn Lexer.eat_id(mut l: Lexer) -> str fails { simpledb.DbError } {
+    if !l.match_id() { fail .BadSyntax }
+    take_text(mut l)
+}
+
+priv fn take_text(mut l: Lexer) -> str {
+    let s = l.tok.sval.clone()
+    let _ = l.tok.next_token()
+    s
+}
+
+pub fn is_keyword(w: str) -> bool {
+    for k in KEYWORDS { if k == w { return true } }
+    false
+}

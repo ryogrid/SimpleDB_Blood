@@ -1,0 +1,25 @@
+/// Creates a table and reads its layout back from the catalog.
+namespace simpledb.metadata.table_mgr_test
+
+pub fn main() needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("tblmgrtest", 400, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    let tm = simpledb.metadata.TableMgr.new(true, mut tx)?
+
+    let sch = simpledb.record.Schema.new()
+    sch.add_int_field("A")
+    sch.add_string_field("B", 9)
+    tm.create_table("MyTable", sch, mut tx)?
+
+    let layout = tm.get_layout("MyTable", mut tx)?
+    simpledb.println("MyTable has slot size ${layout.slot_size()}")
+    simpledb.println("Its fields are:")
+    let sch2 = layout.schema()
+    for fldname in sch2.fields() {
+        let field_type = if sch2.field_type(fldname)? == simpledb.record.INTEGER { "int" } else { "varchar(${sch2.length(fldname)?})" }
+        simpledb.println("$fldname: $field_type")
+    }
+    tx.commit()?
+}

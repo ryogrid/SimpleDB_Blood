@@ -1,0 +1,49 @@
+namespace simpledb.materialize
+
+/// The plan of a *materialize*: copies the records of the underlying query to a temporary table.
+pub struct MaterializePlan {
+    priv srcplan: simpledb.plan.Plan
+}
+
+pub fn MaterializePlan.new(move srcplan: simpledb.plan.Plan) -> MaterializePlan { MaterializePlan { srcplan } }
+
+pub fn MaterializePlan.open(mp: MaterializePlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    let sch = mp.srcplan.schema()
+    let temp = TempTable.new(mut tx, sch)?
+    let src = mp.srcplan.open(mut tx)?
+    let dest = temp.open(mut tx)?
+    while src.next(mut tx)? { copy_record(src, mut dest, sch, mut tx)? }
+    src.close(mut tx)?
+    dest.before_first(mut tx)?
+    dest
+}
+
+/// The estimated number of blocks of the temporary table, without the cost of filling it.
+pub fn MaterializePlan.blocks_accessed(mp: MaterializePlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } {
+    materialized_blocks(mp.srcplan, tx)?
+}
+
+pub fn MaterializePlan.records_output(mp: MaterializePlan) -> i32 fails { simpledb.DbError } { mp.srcplan.records_output()? }
+
+pub fn MaterializePlan.distinct_values(mp: MaterializePlan, fldname: str) -> i32 fails { simpledb.DbError } { mp.srcplan.distinct_values(fldname)? }
+
+pub fn MaterializePlan.schema(mp: MaterializePlan) -> simpledb.record.Schema { mp.srcplan.schema() }
+
+/// How many blocks a plan's output would fill. Where Java creates a `MaterializePlan` only to ask
+/// for this number, the port calls this function.
+///
+/// Java computes in floating point, so no record per block is no error.
+pub fn materialized_blocks(srcplan: simpledb.plan.Plan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } {
+    let layout = simpledb.record.Layout.new(srcplan.schema())?
+    let rpb = simpledb.java.div(tx.block_size(), layout.slot_size())?
+    std.f64.ceil(srcplan.records_output()?.to_f64() / rpb.to_f64()).to_i32()
+}
+
+/// Inserts a copy of the current record of `src` into `dest`.
+pub fn copy_record(src: simpledb.query.Scan, mut dest: simpledb.query.Scan, sch: simpledb.record.Schema, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    dest.insert(mut tx)?
+    for fldname in sch.fields() {
+        let val = src.get_val(mut tx, fldname)?
+        dest.set_val(mut tx, fldname, val)?
+    }
+}

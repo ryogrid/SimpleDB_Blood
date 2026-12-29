@@ -1,0 +1,34 @@
+namespace simpledb.plan
+
+/// The plan of a *select*.
+pub struct SelectPlan {
+    priv p: Plan
+    priv pred: simpledb.query.Predicate
+}
+
+pub fn SelectPlan.new(move p: Plan, pred: simpledb.query.Predicate) -> SelectPlan { SelectPlan { p, pred: pred.clone() } }
+
+pub fn SelectPlan.open(sp: SelectPlan, mut tx: simpledb.tx.Transaction) -> simpledb.query.Scan needs { simpledb.System } fails { simpledb.DbError } {
+    let s = sp.p.open(mut tx)?
+    .Select(Box.new(simpledb.query.SelectScan.new(move s, sp.pred.clone())))
+}
+
+pub fn SelectPlan.blocks_accessed(sp: SelectPlan, tx: simpledb.tx.Transaction) -> i32 fails { simpledb.DbError } { sp.p.blocks_accessed(tx)? }
+
+pub fn SelectPlan.records_output(sp: SelectPlan) -> i32 fails { simpledb.DbError } {
+    simpledb.java.div(sp.p.records_output()?, sp.pred.reduction_factor(sp.p)?)?
+}
+
+/// 1 for a field that must equal a constant. For a field that must equal another field, the smaller
+/// of the two estimates.
+pub fn SelectPlan.distinct_values(sp: SelectPlan, fldname: str) -> i32 fails { simpledb.DbError } {
+    if sp.pred.equates_with_constant(fldname) is .Some(_) { return 1 }
+    let n = sp.p.distinct_values(fldname)?
+    if sp.pred.equates_with_field(fldname) is .Some(fldname2) {
+        std.num.min(n, sp.p.distinct_values(fldname2)?)
+    } else {
+        n
+    }
+}
+
+pub fn SelectPlan.schema(sp: SelectPlan) -> simpledb.record.Schema { sp.p.schema() }

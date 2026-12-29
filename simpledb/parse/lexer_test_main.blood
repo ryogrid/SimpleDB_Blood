@@ -1,0 +1,26 @@
+/// Reads lines of the form "id = c" or "c = id".
+namespace simpledb.parse.lexer_test
+
+pub fn main() needs { std.sys.Stdio } fails { simpledb.DbError } {
+    let sc = std.io.StdinLineReader.new(std.io.Options {})
+    while next_line(mut sc) is .Some(s) {
+        let lex = simpledb.parse.Lexer.new(s)
+        if lex.match_id() {
+            let x = lex.eat_id()?
+            lex.eat_delim('=')?
+            let y = lex.eat_int_constant()?
+            simpledb.println("$x equals $y")
+        } else {
+            let y = lex.eat_int_constant()?
+            lex.eat_delim('=')?
+            let x = lex.eat_id()?
+            simpledb.println("$x equals $y")
+        }
+    }
+}
+
+/// The next line of the input, or `None` at its end or if it cannot be read.
+priv fn next_line(mut sc: std.io.StdinLineReader) -> Option<str> needs { std.sys.Stdio } {
+    let line: Option<Option<str>> = try sc.next_line()
+    line ?? .None
+}

@@ -1,0 +1,77 @@
+namespace simpledb.opt
+
+/// A query planner that optimizes with two heuristics: it chooses the smallest table first, and then
+/// repeatedly the join (or, if there is none, the product) with the smallest output.
+///
+/// As in Java, it does not plan views.
+///
+/// Java keeps the list of table planners in a field, so concurrent queries disturb each other, and
+/// so does a query that failed. Here the list is local.
+@derive(Copy)
+pub struct HeuristicQueryPlanner {}
+
+pub fn HeuristicQueryPlanner.create_plan(data: simpledb.parse.QueryData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> simpledb.plan.Plan needs { simpledb.System } fails { simpledb.DbError } {
+    // Step 1:  Create a TablePlanner object for each mentioned table
+    let tableplanners: Vec<TablePlanner> = []
+    for tblname in data.tables() { tableplanners.push(TablePlanner.new(tblname, data.pred(), mut tx, mdm)?) }
+
+    // Step 2:  Choose the lowest-size plan to begin the join order
+    let currentplan = get_lowest_select_plan(mut tableplanners)?
+
+    // Step 3:  Repeatedly add a plan to the join order
+    while !tableplanners.is_empty() {
+        currentplan = if get_lowest_join_plan(mut tableplanners, currentplan)? is .Some(p) {
+            move p
+        } else { // no applicable join
+            get_lowest_product_plan(mut tableplanners, currentplan)?
+        }
+    }
+
+    // Step 4.  Project on the field names and return
+    .Project(Box.new(simpledb.plan.ProjectPlan.new(move currentplan, data.fields())?))
+}
+
+priv fn get_lowest_select_plan(mut tableplanners: Vec<TablePlanner>) -> simpledb.plan.Plan needs { simpledb.System } fails { simpledb.DbError } {
+    let best = Best.new()
+    for i in 0..tableplanners.len() { best.offer(i, tableplanners[i].make_select_plan())? }
+    take_best(mut tableplanners, move best) ?? fail .BadSyntax
+}
+
+/// `None` if no table can be joined.
+priv fn get_lowest_join_plan(mut tableplanners: Vec<TablePlanner>, current: simpledb.plan.Plan) -> Option<simpledb.plan.Plan> fails { simpledb.DbError } {
+    let best = Best.new()
+    for i in 0..tableplanners.len() {
+        if tableplanners[i].make_join_plan(current)? is .Some(plan) { best.offer(i, move plan)? }
+    }
+    take_best(mut tableplanners, move best)
+}
+
+priv fn get_lowest_product_plan(mut tableplanners: Vec<TablePlanner>, current: simpledb.plan.Plan) -> simpledb.plan.Plan fails { simpledb.DbError } {
+    let best = Best.new()
+    for i in 0..tableplanners.len() { best.offer(i, tableplanners[i].make_product_plan(current)?)? }
+    take_best(mut tableplanners, move best) ?? fail .BadSyntax
+}
+
+/// The plan with the fewest records so far, and which table planner made it.
+priv struct Best {
+    index: u64
+    plan: Option<simpledb.plan.Plan>
+}
+
+priv fn Best.new() -> Best { Best { index: 0, plan: .None } }
+
+/// Keeps the plan if it has fewer records than the best one. The first of equals stays.
+priv fn Best.offer(mut b: Best, index: u64, move plan: simpledb.plan.Plan) fails { simpledb.DbError } {
+    let better = if b.plan is .Some(best) { plan.records_output()? < best.records_output()? } else { true }
+    if better {
+        b.index = index
+        b.plan = .Some(move plan)
+    }
+}
+
+/// Returns the best plan, if any, and removes its table planner.
+priv fn take_best(mut tableplanners: Vec<TablePlanner>, move best: Best) -> Option<simpledb.plan.Plan> {
+    let Best { index, plan } = move best
+    if plan is .Some(_) { let _ = tableplanners.try_remove(index) }
+    plan
+}

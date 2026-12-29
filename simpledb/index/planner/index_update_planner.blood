@@ -1,0 +1,108 @@
+namespace simpledb.index.planner
+
+/// An update planner that keeps the indexes up to date.
+///
+/// As in Java, an insert adds index records only for the fields it lists, and records that existed
+/// before an index was created are not in it.
+@derive(Copy)
+pub struct IndexUpdatePlanner {}
+
+pub fn IndexUpdatePlanner.execute_insert(data: simpledb.parse.InsertData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let tblname = data.table_name()
+    let p: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, tblname, mdm)?))
+
+    // first, insert the record
+    let s = p.open(mut tx)?
+    s.insert(mut tx)?
+    let rid = s.get_rid()?
+
+    // then modify each field, inserting an index record if appropriate
+    let indexes = mdm.get_index_info(tblname, mut tx)?
+    let vals = data.vals()
+    let flds = data.fields()
+    for i in 0..flds.len() {
+        if i >= vals.len() { fail simpledb.plan.missing_value() }
+        s.set_val(mut tx, flds[i], vals[i])?
+        if indexes.lookup_str(flds[i]) is .Some(ii) {
+            let idx = ii.open(mut tx)?
+            idx.insert(mut tx, vals[i], rid)?
+            idx.close(mut tx)?
+        }
+    }
+    s.close(mut tx)?
+    1
+}
+
+pub fn IndexUpdatePlanner.execute_delete(data: simpledb.parse.DeleteData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let tblname = data.table_name()
+    let p = selected_table(tblname, data.pred(), mdm, mut tx)?
+    let indexes = mdm.get_index_info(tblname, mut tx)?
+
+    let s = p.open(mut tx)?
+    let count: i32 = 0
+    while s.next(mut tx)? {
+        // first, delete the record's RID from every index
+        let rid = s.get_rid()?
+        for ii in indexes.values_view() {
+            let val = s.get_val(mut tx, ii.field_name())?
+            let idx = ii.open(mut tx)?
+            idx.delete(mut tx, val, rid)?
+            idx.close(mut tx)?
+        }
+        // then delete the record
+        s.delete(mut tx)?
+        count += 1
+    }
+    s.close(mut tx)?
+    count
+}
+
+pub fn IndexUpdatePlanner.execute_modify(data: simpledb.parse.ModifyData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    let tblname = data.table_name()
+    let fldname = data.target_field()
+    let p = selected_table(tblname, data.pred(), mdm, mut tx)?
+
+    // The index of the field, if any.
+    let idx: Vec<simpledb.index.Index> = []
+    if mdm.get_index_info(tblname, mut tx)?.lookup_str(fldname) is .Some(ii) { idx.push(ii.open(mut tx)?) }
+
+    let s = p.open(mut tx)?
+    let count: i32 = 0
+    while s.next(mut tx)? {
+        // first, update the record
+        let newval = data.new_value().evaluate(s, mut tx)?
+        let oldval = s.get_val(mut tx, fldname)?
+        s.set_val(mut tx, fldname, newval)?
+
+        // then update the appropriate index, if it exists
+        if !idx.is_empty() {
+            let rid = s.get_rid()?
+            idx[0].delete(mut tx, oldval, rid)?
+            idx[0].insert(mut tx, newval, rid)?
+        }
+        count += 1
+    }
+    if !idx.is_empty() { idx[0].close(mut tx)? }
+    s.close(mut tx)?
+    count
+}
+
+pub fn IndexUpdatePlanner.execute_create_table(data: simpledb.parse.CreateTableData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    mdm.create_table(data.table_name(), data.new_schema(), mut tx)?
+    0
+}
+
+pub fn IndexUpdatePlanner.execute_create_view(data: simpledb.parse.CreateViewData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    mdm.create_view(data.view_name(), data.view_def(), mut tx)?
+    0
+}
+
+pub fn IndexUpdatePlanner.execute_create_index(data: simpledb.parse.CreateIndexData, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
+    mdm.create_index(data.index_name(), data.table_name(), data.field_name(), mut tx)?
+    0
+}
+
+priv fn selected_table(tblname: str, pred: simpledb.query.Predicate, mdm: simpledb.metadata.MetadataMgr, mut tx: simpledb.tx.Transaction) -> simpledb.plan.Plan needs { simpledb.System } fails { simpledb.DbError } {
+    let p: simpledb.plan.Plan = .Table(Box.new(simpledb.plan.TablePlan.new(mut tx, tblname, mdm)?))
+    .Select(Box.new(simpledb.plan.SelectPlan.new(move p, pred)))
+}

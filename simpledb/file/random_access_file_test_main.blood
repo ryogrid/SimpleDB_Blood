@@ -1,0 +1,32 @@
+/// Writes an integer to a file, increments it, and reads it back, opening the file each time.
+namespace simpledb.file.random_access_file_test
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    // initialize the file
+    write_int(999)?
+    // increment the file
+    write_int(read_int()? + 1)?
+    // re-read the file
+    simpledb.println("The new value is ${read_int()?}")
+}
+
+priv const POS: u64 = 123
+
+priv fn read_int() -> i32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.Fs.open("testfile", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move f)
+    let buf = std.bytes.Bytes.with_capacity(4)
+    let _ = std.sys.Fs.read_at(f, POS, 4, mut buf)?
+    let n: u32 = 0
+    for b in buf.view_of() { n = (n << 8) | b.to_u32() }
+    n.to_i32()
+}
+
+priv fn write_int(n: i32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.Fs.open("testfile", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move f)
+    let bits = n.to_u32()
+    let bytes = [(bits >> 24).to_u8(), ((bits >> 16) & 0xFF).to_u8(), ((bits >> 8) & 0xFF).to_u8(), (bits & 0xFF).to_u8()]
+    let _ = std.sys.Fs.write_at(f, POS, bytes)?
+    std.sys.Fs.sync(f, .Stable)?
+}
