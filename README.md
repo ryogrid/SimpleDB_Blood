@@ -45,7 +45,7 @@ blood check                                                # type and ownership 
 tools/build.sh simpleclient.simple_ij simpledb.server.start_server
 ```
 
-`tools/build.sh` puts executables into `build/`, named after their namespace. Without arguments it builds all 45 programs, which takes one to two minutes. It is a thin wrapper around the compiler, which you can also call yourself:
+`tools/build.sh` puts executables into `build/`, named after their namespace. Without arguments it builds all 46 programs, which takes one to two minutes. It is a thin wrapper around the compiler, which you can also call yourself:
 
 ```sh
 blood build simpleclient.simple_ij.main -o build/simpleclient.simple_ij
@@ -131,11 +131,37 @@ As in the original, the default update planner does not maintain indexes, and an
 ## Test
 
 ```sh
-blood test                   # unit tests, on a file system in memory and with simulated time
+blood test                   # all tests below tests/, about a minute
 tools/build.sh && tools/server_test.sh      # concurrent clients, vanished clients, kill -9 and recovery
 ```
 
+`blood test` needs no real disk and no real time. The first run downloads `verify`, Blood's model checker, from GitHub, in the version that `package.lock` records. The programs themselves have no dependencies.
+
+| Tests | What they check | Run only these |
+|---|---|---|
+| `tests/model/` | Model checking: serializable and strict transactions, no lost wake-ups, write-ahead logging, and recovery after a crash at any moment. Each model also has to catch planted mistakes | `blood test -k tests.model` |
+| `tests/crash_test.blood` | The real engine, stopped at every single write to a simulated disk and started again | `blood test -k tests.crash` |
+| `tests/index_test.blood` | Both kinds of index, for every short sequence of operations | `blood test -k tests.index` |
+| the others | Unit tests | |
+
+[Section 15 of the design document](docs/DESIGN.md#15-model-checking-and-exhaustive-tests) says what exactly is proved, and within which limits.
+
+The code states its assumptions as refinement types and contracts, which the compiler uses to leave out run-time checks. To see which checks of a function are proved, and to measure:
+
+```sh
+blood profile simpledb.file.load_int --prove
+blood bench                  # the functions in tests/speed_bench.blood
+```
+
+### On GitHub
+
+The workflow [CI](.github/workflows/ci.yml) runs all of this and the comparison with the original below. It starts only by hand: on the **Actions** tab, choose **CI**, then **Run workflow**. With the GitHub CLI: `gh workflow run ci.yml`.
+
+### The programs of the original
+
 The `*Test` classes of the original are small programs. They are all here and run like any other, for example `blood run simpledb.tx.tx_test.main` for `TxTest`. Their files are called `*_test_main.blood`, because Blood reserves the ending `_test.blood` for unit tests.
+
+### Comparison with the original
 
 To compare the port with the original (needs a JDK; tested with version 21):
 
@@ -154,9 +180,11 @@ This runs 42 programs and SQL scripts in both versions, and compares the output 
 |---|---|
 | `simpledb/` | the engine, one folder for each Java package |
 | `simpleclient/` | the SQL interpreter and the client programs |
-| `tests/` | unit tests |
+| `tests/` | unit tests, crash tests and benchmarks |
+| `tests/model/` | the models for the model checker |
 | `tools/` | build script, server test, and the comparison with Java |
-| `docs/DESIGN.md` | the porting plan, its review, and the differences from Java |
+| `docs/DESIGN.md` | the porting plan, its review, the differences from Java, and what is verified |
+| `.github/workflows/` | the CI workflow |
 
 The nine programs in the original's `derbyclient` are clients of Apache Derby, not of SimpleDB. They are not ported.
 
@@ -169,6 +197,7 @@ The port keeps the limits of the original, which is a teaching system. The ones 
 - Strings are stored in ASCII. Other characters become `?`.
 - A record must fit into a 400-byte block. The port rejects a table for which this is impossible; the original hangs.
 - There are 8 buffers, and a lock or buffer request gives up after 10 seconds.
+- A string of more than about 360 characters can be inserted but not updated, because the old value has to fit in a block of the log.
 - Only one process can have a database open. A second one gets an error message.
 
 ## License
