@@ -199,9 +199,10 @@ priv fn transfer_recs(p: BTPage, mut tx: simpledb.tx.Transaction, slot: i32, des
 }
 
 priv fn fldpos(p: BTPage, slot: i32, fldname: str) -> i32 fails { simpledb.DbError } {
-    slotpos(p, slot) + p.layout.offset(fldname)?
+    std.i32.wrapping_add(slotpos(p, slot), p.layout.offset(fldname)?)
 }
 
+/// Slot numbers come from the disk, so this wraps as in Java. A bad position then fails in the page.
 priv fn slotpos(p: BTPage, slot: i32) -> i32 {
-    2 * simpledb.file.INT_BYTES + slot * p.layout.slot_size()
+    std.i32.wrapping_add(2 * simpledb.file.INT_BYTES, std.i32.wrapping_mul(slot, p.layout.slot_size()))
 }

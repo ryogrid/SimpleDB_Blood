@@ -1,0 +1,146 @@
+/// Model checking of waiting: `Condition`, `Ticket`, and their use by `LockTable`.
+///
+/// One transaction wants to write a block and the others read it. There can be no deadlock between
+/// them, so everybody has to get the lock without a time-out: the model has none. That holds only if
+/// no wake-up gets lost. `lock_model` takes that for granted, and this model shows it.
+///
+/// A step is what happens in one go under the mutex of the lock table, or one look at a ticket's flag.
+/// `BufferMgr` waits in the same way.
+namespace tests.model.waiting
+
+const PEOPLE: u64 = 4
+
+@derive(Copy, Eq, Hash)
+enum Pc {
+    /// About to ask for a shared lock.
+    Shared
+    /// Has a shared lock and is about to ask for an exclusive one.
+    Exclusive
+    /// Was told to wait but has no ticket yet. Only a planted fault gets here.
+    Late(bool)
+    /// Sleeps until the flag with this number is set, and then asks again.
+    Asleep { flag: u8, exclusive: bool }
+    /// Has what it wants.
+    Holding
+    Done
+}
+
+@derive(Copy, Eq, Hash)
+struct State {
+    pc: [Pc; 4]
+    writes: [bool; 4]
+    lock: i32
+    /// `Condition.waiters`
+    waiters: u8
+    /// The number of the current `Condition.flag`. Earlier ones have been set, because `notify_all` sets
+    /// a flag when it replaces it.
+    flag: u8
+}
+
+/// `TicketAfterMutex`: the ticket is taken after leaving the mutex. `OnlyLastUnlock`: only the last
+/// holder of a block wakes the others, which is what Java does. `NotCounted`: a ticket is not counted,
+/// so `notify_all` believes that nobody waits.
+@derive(Copy, Eq)
+enum Bug { No, TicketAfterMutex, OnlyLastUnlock, NotCounted }
+
+@derive(Copy)
+struct Model { bug: Bug }
+
+fn ticket(m: Model, mut s: State, exclusive: bool) -> Pc {
+    if !(m.bug is .NotCounted) { s.waiters += 1 }
+    .Asleep { flag: s.flag, exclusive }
+}
+
+fn notify_all(mut s: State) {
+    if s.waiters == 0 { return }
+    s.waiters = 0
+    s.flag += 1
+}
+
+fn step(m: Model, s: State, p: u64) -> Option<State> {
+    let n = s
+    match s.pc[p] {
+        .Shared | .Exclusive => {
+            let exclusive = s.pc[p] is .Exclusive
+            let val = simpledb.tx.concurrency.LockValue(s.lock)
+            let granted = if exclusive { val.with_exclusive() } else { val.with_shared() }
+            if granted is .Some(v) {
+                let raw: i32 = v
+                n.lock = raw
+                n.pc[p] = if s.writes[p] && !exclusive { .Exclusive } else { .Holding }
+            } else if m.bug is .TicketAfterMutex {
+                n.pc[p] = .Late(exclusive)
+            } else {
+                n.pc[p] = ticket(m, mut n, exclusive)
+            }
+        }
+        .Late(exclusive) => { n.pc[p] = ticket(m, mut n, exclusive) }
+        .Asleep { flag, exclusive } => {
+            if flag == s.flag { return .None }
+            n.pc[p] = if exclusive { .Exclusive } else { .Shared }
+        }
+        .Holding => {
+            let raw: i32 = simpledb.tx.concurrency.LockValue(s.lock).without_one()
+            n.lock = raw
+            n.pc[p] = .Done
+            if raw == 0 || !(m.bug is .OnlyLastUnlock) { notify_all(mut n) }
+        }
+        .Done => return .None
+    }
+    .Some(n)
+}
+
+fn all_done(s: State) -> bool {
+    for p in 0..PEOPLE { if !(s.pc[p] is .Done) { return false } }
+    true
+}
+
+impl verify.Model<State, u8> for Model {
+    /// A writer and up to three readers. Whoever is not there is done from the start.
+    fn init(_m: Self, mut out: Vec<State>) {
+        for readers in 0..4 {
+            let s = State { pc: [.Shared, .Done, .Done, .Done], writes: [true, false, false, false], lock: 0, waiters: 0, flag: 0 }
+            for p in 0..readers { s.pc[p + 1] = .Shared }
+            out.push(s)
+        }
+    }
+    /// Action 4 stands for doing nothing when everybody is done.
+    fn actions(m: Self, s: State, mut out: Vec<u8>) {
+        for p in 0..PEOPLE { if step(m, s, p) is .Some(_) { out.push(p.to_u8()) } }
+        if all_done(s) { out.push(4) }
+    }
+    fn step(m: Self, s: State, a: u8) -> Option<State> {
+        if a < 4 { step(m, s, a.to_u64()) } else if all_done(s) { .Some(s) } else { .None }
+    }
+}
+
+@derive(Copy, Eq, Hash)
+enum Goal { AllDone }
+
+impl verify.Temporal<State, u8, Goal, u8> for Model {
+    fn holds(_m: Self, _p: Goal, s: State) -> bool { all_done(s) }
+    fn law(_m: Self, a: u8) -> Option<u8> { if a < 4 { .Some(a) } else { .None } }
+    fn law_bit(_m: Self, l: u8) -> u8 { l }
+    fn properties(_m: Self, mut props: Vec<verify.Property<Goal>>, mut fair: Vec<verify.Fairness<u8>>) {
+        props.push(.Eventually { pred: .AllDone })
+        for p in [0u8, 1, 2, 3] { fair.push(.Weak { law: p }) }
+    }
+}
+
+fn walk(bug: Bug) -> verify.Explored<State, u8, verify.Exact<Model, State>> {
+    verify.spec<Model, State, u8>(Model { bug }).try_explore(.{ name: "waiting", deadlock: true })
+}
+
+test "nobody misses a wake-up, so a writer and its readers all get the lock without a time-out" {
+    let found = walk(.No)
+    found.verdict.assert_proved()
+    verify.spec<Model, State, u8>(Model { bug: .No }).liveness(found.space, .{ name: "waiting" })
+}
+
+test "planted faults in waiting are caught" {
+    verify.assert_all_break([
+        verify.breaks("ticket after the mutex", walk(.TicketAfterMutex).verdict, op: .Some("state"), kind: .Some(.Deadlock))
+        verify.breaks("only the last unlock wakes", walk(.OnlyLastUnlock).verdict, op: .Some("state"), kind: .Some(.Deadlock))
+        verify.breaks("waiters not counted", walk(.NotCounted).verdict, op: .Some("state"), kind: .Some(.Deadlock))
+    ])
+}

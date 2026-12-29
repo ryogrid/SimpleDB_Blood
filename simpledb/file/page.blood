@@ -28,58 +28,60 @@ pub fn Page.into_bytes(move p: Page) -> Vec<u8> {
     bb
 }
 
+/// Whether nothing was ever written on the page.
+pub fn Page.is_zero(p: Page) -> bool {
+    for x in p.bb { if x != 0 { return false } }
+    true
+}
+
 pub fn Page.get_int(p: Page, offset: i32) -> i32 fails { simpledb.DbError } {
-    if offset < 0 || offset.to_i64() + 4 > p.bb.len().to_i64() {
-        fail .Runtime("java.lang.IndexOutOfBoundsException")
-    }
-    load_int(p.bb, offset.to_u64())
+    if offset < 0 { fail .Runtime("java.lang.IndexOutOfBoundsException") }
+    let at = offset.to_u64()
+    if at + 4 > p.bb.len() { fail .Runtime("java.lang.IndexOutOfBoundsException") }
+    load_int(p.bb, at)
 }
 
 pub fn Page.set_int(mut p: Page, offset: i32, n: i32) fails { simpledb.DbError } {
-    if offset < 0 || offset.to_i64() + 4 > p.bb.len().to_i64() {
-        fail .Runtime("java.lang.IndexOutOfBoundsException")
-    }
-    p.bb.put_u32_be(offset.to_u64(), n.to_u32())
+    if offset < 0 { fail .Runtime("java.lang.IndexOutOfBoundsException") }
+    let at = offset.to_u64()
+    if at > p.bb.len() || p.bb.len() - at < 4 { fail .Runtime("java.lang.IndexOutOfBoundsException") }
+    p.bb.put_u32_be(at, n.to_u32())
 }
 
 pub fn Page.get_bytes(p: Page, offset: i32) -> Vec<u8> fails { simpledb.DbError } {
-    let at = position(p, offset)?
-    let limit = p.bb.len()
-    if at + 4 > limit { fail .Runtime("java.nio.BufferUnderflowException") }
-    let length = load_int(p.bb, at)
-    if length < 0 { fail .Runtime("java.lang.NegativeArraySizeException: $length") }
-    let from = at + 4
-    if from + length.to_u64() > limit { fail .Runtime("java.nio.BufferUnderflowException") }
-    p.bb.view_of()[from..from + length.to_u64()].to_vec()
+    stored_bytes(p, offset)?.to_vec()
 }
 
 /// Writes the length and then the bytes. As in Java, the length is already written when the bytes
 /// turn out not to fit.
 pub fn Page.set_bytes(mut p: Page, offset: i32, b: [u8]) fails { simpledb.DbError } {
-    let at = position(p, offset)?
     let limit = p.bb.len()
-    if at + 4 > limit { fail .Runtime("java.nio.BufferOverflowException") }
+    if offset < 0 { fail bad_position(offset, limit) }
+    let at = offset.to_u64()
+    if at > limit { fail bad_position(offset, limit) }
+    if limit - at < 4 { fail .Runtime("java.nio.BufferOverflowException") }
     p.bb.put_u32_be(at, b.len().to_u32())
-    if at + 4 + b.len() > limit { fail .Runtime("java.nio.BufferOverflowException") }
+    if limit - at - 4 < b.len() { fail .Runtime("java.nio.BufferOverflowException") }
     p.bb.copy_from_slice(at + 4, b, 0, b.len())
 }
 
 pub fn Page.get_string(p: Page, offset: i32) -> str fails { simpledb.DbError } {
-    let b = p.get_bytes(offset)?
+    let b = stored_bytes(p, offset)?
+    if std.bytes.is_ascii(b) { return std.text.from_utf8_lossy(b) }
     let s = ""
+    // The guard proves the refinement of `std.text.Ascii`, so the byte is appended unchecked.
     for x in b {
-        if x < 0x80 {
-            let one: [u8; 1] = [x]
-            s.push(std.text.from_utf8_lossy(one))
-        } else {
-            s.push("\u{fffd}")
-        }
+        if x < 0x80 { s.push_ascii(x) } else { s.push("\u{fffd}") }
     }
     s
 }
 
 /// Stores `s` in US-ASCII. A character outside ASCII becomes `?`.
 pub fn Page.set_string(mut p: Page, offset: i32, s: str) fails { simpledb.DbError } {
+    if std.text.is_ascii(s) {
+        p.set_bytes(offset, std.bytes.of_str(s))?
+        return
+    }
     let b: Vec<u8> = Vec.with_capacity(s.len())
     for c in s.chars() {
         let cp: u32 = c
@@ -102,18 +104,34 @@ pub fn Page.load(mut p: Page, bytes: [u8]) {
     p.bb.copy_from_slice(0, bytes, 0, n)
 }
 
-/// `ByteBuffer.position(offset)`
-priv fn position(p: Page, offset: i32) -> u64 fails { simpledb.DbError } {
-    if offset < 0 {
-        fail .Runtime("java.lang.IllegalArgumentException: newPosition < 0: ($offset < 0)")
-    }
-    let limit = p.bb.len()
-    if offset.to_u64() > limit {
-        fail .Runtime("java.lang.IllegalArgumentException: newPosition > limit: ($offset > $limit)")
-    }
-    offset.to_u64()
+/// The bytes whose length is stored at `offset`, without copying them.
+priv fn stored_bytes(p: Page, offset: i32) -> [u8] fails { simpledb.DbError } {
+    let b = p.bb.view_of()
+    if offset < 0 { fail bad_position(offset, b.len()) }
+    let at = offset.to_u64()
+    if at > b.len() { fail bad_position(offset, b.len()) }
+    if b.len() - at < 4 { fail .Runtime("java.nio.BufferUnderflowException") }
+    let length = load_int(b, at)
+    if length < 0 { fail .Runtime("java.lang.NegativeArraySizeException: $length") }
+    let rest = b[at + 4..]
+    if rest.len() < length.to_u64() { fail .Runtime("java.nio.BufferUnderflowException") }
+    rest[..length.to_u64()]
 }
 
-priv fn load_int(b: [u8], at: u64) -> i32 {
+/// What `ByteBuffer.position(offset)` throws.
+@cold
+priv fn bad_position(offset: i32, limit: u64) -> simpledb.DbError {
+    if offset < 0 {
+        .Runtime("java.lang.IllegalArgumentException: newPosition < 0: ($offset < 0)")
+    } else {
+        .Runtime("java.lang.IllegalArgumentException: newPosition > limit: ($offset > $limit)")
+    }
+}
+
+/// A big-endian integer. The contract is what the callers have checked. It replaces a bounds check for
+/// each byte.
+pub fn load_int(b: [u8], at: u64) -> i32
+    requires at <= b.len() && 4 <= b.len() - at
+{
     ((b[at].to_u32() << 24) | (b[at + 1].to_u32() << 16) | (b[at + 2].to_u32() << 8) | b[at + 3].to_u32()).to_i32()
 }

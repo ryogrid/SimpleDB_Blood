@@ -40,9 +40,37 @@ pub fn BTreeLeaf.get_data_rid(l: BTreeLeaf, mut tx: simpledb.tx.Transaction) -> 
 pub fn BTreeLeaf.delete(mut l: BTreeLeaf, mut tx: simpledb.tx.Transaction, datarid: simpledb.record.RID) needs { simpledb.System } fails { simpledb.DbError } {
     while l.next(mut tx)? {
         if l.get_data_rid(mut tx)? == datarid {
+            let firstkey = l.contents.get_data_val(mut tx, 0)?
             l.contents.delete(mut tx, l.currentslot)?
+            if firstkey == l.searchkey { keep_overflow(l, mut tx)? }
             return
         }
+    }
+}
+
+/// The overflow blocks belong to the key of a block's first record, here the search key. If the last
+/// record with that key is gone from the block, this takes one back from the overflow blocks.
+///
+/// Java does not. The overflow blocks then belong to the next key, or to none, and their records are
+/// lost.
+priv fn keep_overflow(l: BTreeLeaf, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
+    while true {
+        let flag = l.contents.get_flag(mut tx)?
+        if flag < 0 { return }
+        if l.contents.get_num_recs(mut tx)? > 0 && l.contents.get_data_val(mut tx, 0)? == l.searchkey { return }
+        let next = BTPage.new(mut tx, simpledb.file.BlockId.new(l.filename, flag), l.layout)?
+        let last = next.get_num_recs(mut tx)? - 1
+        if last >= 0 {
+            let rid = next.get_data_rid(mut tx, last)?
+            l.contents.insert_leaf(mut tx, 0, l.searchkey, rid)?
+            next.delete(mut tx, last)?
+        }
+        if last <= 0 {
+            // The overflow block is empty now, so take it out of the chain.
+            let after = next.get_flag(mut tx)?
+            l.contents.set_flag(mut tx, after)?
+        }
+        next.close(mut tx)?
     }
 }
 
@@ -95,10 +123,15 @@ pub fn BTreeLeaf.insert(mut l: BTreeLeaf, mut tx: simpledb.tx.Transaction, datar
 
 priv fn try_overflow(mut l: BTreeLeaf, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
     let firstkey = l.contents.get_data_val(mut tx, 0)?
-    let flag = l.contents.get_flag(mut tx)?
-    if l.searchkey != firstkey || flag < 0 { return false }
-    l.contents.close(mut tx)?
-    l.contents = BTPage.new(mut tx, simpledb.file.BlockId.new(l.filename, flag), l.layout)?
-    l.currentslot = 0
-    true
+    if l.searchkey != firstkey { return false }
+    while true {
+        let flag = l.contents.get_flag(mut tx)?
+        if flag < 0 { return false }
+        l.contents.close(mut tx)?
+        l.contents = BTPage.new(mut tx, simpledb.file.BlockId.new(l.filename, flag), l.layout)?
+        l.currentslot = 0
+        // Java takes for granted that the block has a record, and finds a deleted one if it is empty.
+        if l.contents.get_num_recs(mut tx)? > 0 { return true }
+    }
+    false
 }

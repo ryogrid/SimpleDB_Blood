@@ -26,6 +26,9 @@ pub fn LogMgr.new(fm: simpledb.file.FileMgr, logfile: str) -> LogMgr needs { std
     } else {
         let blk = simpledb.file.BlockId.new(logfile, logsize - 1)
         fm.read(blk, mut logpage)?
+        // The program died after it had added the block to the file and before it wrote the position. Java
+        // then reads an empty record and cannot open the database.
+        if logpage.is_zero() { start_block(fm, blk, mut logpage)? }
         blk
     }
     LogMgr {
@@ -74,17 +77,25 @@ pub fn LogMgr.next(lm: LogMgr, mut it: LogIterator) -> Vec<u8> needs { std.sys.F
 /// Records are written right to left in the page, each preceded by its size. The start of the page
 /// holds the position of the last-written record (the "boundary"). Storing the records backwards
 /// makes it easy to read them in reverse order.
+///
+/// A record that does not even fit in an empty block fails before anything changes. Java first adds a
+/// block, and a second empty block in a row makes the log unreadable. If the record needs exactly the
+/// place of the boundary, Java overwrites its length, and the database cannot be opened again.
 pub fn LogMgr.append(lm: LogMgr, logrec: [u8]) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
     lm.tail.with_mutex { mut t =>
         let boundary = t.logpage.get_int(0)?
         let bytesneeded = logrec.len().to_i32() + simpledb.file.INT_BYTES
-        if boundary - bytesneeded < simpledb.file.INT_BYTES {
+        let first = std.i32.wrapping_sub(lm.fm.block_size(), bytesneeded)
+        if first < 0 { fail .Runtime("java.lang.IllegalArgumentException: newPosition < 0: ($first < 0)") }
+        if first < simpledb.file.INT_BYTES { fail .Runtime("the log record does not fit in a block") }
+        // The boundary comes from the disk, so the subtraction wraps as in Java instead of trapping.
+        if std.i32.wrapping_sub(boundary, bytesneeded) < simpledb.file.INT_BYTES {
             // The record doesn't fit, so move to the next block.
             write_tail(lm.fm, mut t)?
             t.currentblk = append_new_block(lm.fm, lm.logfile, mut t.logpage)?
             boundary = t.logpage.get_int(0)?
         }
-        let recpos = boundary - bytesneeded
+        let recpos = std.i32.wrapping_sub(boundary, bytesneeded)
         t.logpage.set_bytes(recpos, logrec)?
         t.logpage.set_int(0, recpos)? // the new boundary
         t.latest_lsn += 1
@@ -96,9 +107,14 @@ pub fn LogMgr.append(lm: LogMgr, logrec: [u8]) -> i32 needs { std.sys.Fs } fails
 /// bytes of the previous block behind the boundary.
 priv fn append_new_block(fm: simpledb.file.FileMgr, logfile: str, mut logpage: simpledb.file.Page) -> simpledb.file.BlockId needs { std.sys.Fs } fails { simpledb.DbError } {
     let blk = fm.append(logfile)?
+    start_block(fm, blk, mut logpage)?
+    blk
+}
+
+/// Writes a block without records: the boundary is at its end.
+priv fn start_block(fm: simpledb.file.FileMgr, blk: simpledb.file.BlockId, mut logpage: simpledb.file.Page) needs { std.sys.Fs } fails { simpledb.DbError } {
     logpage.set_int(0, fm.block_size())?
     fm.write(blk, logpage)?
-    blk
 }
 
 priv fn write_tail(fm: simpledb.file.FileMgr, mut t: LogTail) needs { std.sys.Fs } fails { simpledb.DbError } {

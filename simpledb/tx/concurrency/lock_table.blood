@@ -9,9 +9,36 @@ pub linear struct LockTable {
 }
 
 priv linear struct LockState {
-    /// -1 stands for an exclusive lock, a positive number counts shared locks.
-    locks: Map<simpledb.file.BlockId, i32>
+    /// A block without an entry has no lock.
+    locks: Map<simpledb.file.BlockId, LockValue>
     changed: simpledb.Condition
+}
+
+/// The state of a block's lock: -1 stands for an exclusive lock, a positive number counts shared
+/// locks, and 0 means that there is none.
+///
+/// The three functions below are the rules of the lock table. The model in `tests/model/lock_model.blood`
+/// calls the same functions, and a test there compares the table itself with the model.
+pub type LockValue = i32 where self >= -1
+
+/// The value after another transaction got a shared lock, or `None` if it has to wait.
+pub fn LockValue.with_shared(val: LockValue) -> Option<LockValue> {
+    if val < 0 { .None } else { .Some(LockValue(val + 1)) }
+}
+
+/// The value after the holder of a shared lock got the exclusive one, or `None` if it has to wait for
+/// other holders.
+pub fn LockValue.with_exclusive(val: LockValue) -> Option<LockValue>
+    requires val >= 1
+{
+    if val > 1 { .None } else { .Some(LockValue(-1)) }
+}
+
+/// The value after one holder gave its lock back.
+pub fn LockValue.without_one(val: LockValue) -> LockValue
+    requires val != 0
+{
+    if val > 1 { LockValue(val - 1) } else { LockValue(0) }
 }
 
 pub fn LockTable.new() -> LockTable {
@@ -35,12 +62,11 @@ pub fn LockTable.s_lock(t: LockTable, blk: simpledb.file.BlockId) needs { std.sy
     let deadline = simpledb.wait_deadline()
     loop {
         let blocked: Option<simpledb.Ticket> = t.state.with_mutex { mut s =>
-            let val = lock_val(s, blk)
-            if val < 0 {
-                .Some(s.changed.ticket())
-            } else {
-                s.locks.insert(blk.clone(), val + 1)
+            if LockValue.with_shared(lock_val(s, blk)) is .Some(val) {
+                s.locks.insert(blk.clone(), val)
                 .None
+            } else {
+                .Some(s.changed.ticket())
             }
         }
         match move blocked {
@@ -56,11 +82,11 @@ pub fn LockTable.x_lock(t: LockTable, blk: simpledb.file.BlockId) needs { std.sy
     let deadline = simpledb.wait_deadline()
     loop {
         let blocked: Option<simpledb.Ticket> = t.state.with_mutex { mut s =>
-            if lock_val(s, blk) > 1 {
-                .Some(s.changed.ticket())
-            } else {
-                s.locks.insert(blk.clone(), -1)
+            if LockValue.with_exclusive(lock_val(s, blk)) is .Some(val) {
+                s.locks.insert(blk.clone(), val)
                 .None
+            } else {
+                .Some(s.changed.ticket())
             }
         }
         match move blocked {
@@ -70,22 +96,18 @@ pub fn LockTable.x_lock(t: LockTable, blk: simpledb.file.BlockId) needs { std.sy
     }
 }
 
-/// Releases a lock and wakes the waiting transactions.
+/// Releases a lock that the caller holds, which is a contract, and wakes the waiting transactions.
 ///
 /// Java wakes them only when the last lock on the block is gone, so a transaction that waits to
 /// upgrade its own shared lock sleeps until its time is up.
 pub fn LockTable.unlock(t: LockTable, blk: simpledb.file.BlockId) {
     t.state.with_mutex { mut s =>
-        let val = lock_val(s, blk)
-        if val > 1 {
-            s.locks.insert(blk.clone(), val - 1)
-        } else {
-            let _ = s.locks.remove(blk)
-        }
+        let val = LockValue.without_one(lock_val(s, blk))
+        if val == 0 { let _ = s.locks.remove(blk) } else { s.locks.insert(blk.clone(), val) }
         s.changed.notify_all()
     }
 }
 
-priv fn lock_val(s: LockState, blk: simpledb.file.BlockId) -> i32 {
-    s.locks.lookup(blk) ?? 0
+priv fn lock_val(s: LockState, blk: simpledb.file.BlockId) -> LockValue {
+    s.locks.lookup(blk) ?? LockValue(0)
 }

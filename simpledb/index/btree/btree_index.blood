@@ -28,10 +28,23 @@ pub fn BTreeIndex.new(mut tx: simpledb.tx.Transaction, idxname: str, leaf_layout
     let dirtbl = "${idxname}dir"
     let dir_layout = simpledb.record.Layout.new(dirsch)?
     let rootblk = simpledb.file.BlockId.new(dirtbl, 0)
-    if tx.size(dirtbl)? == 0 {
-        // create new root block
-        let _ = tx.append(dirtbl)?
-        let node = BTPage.new(mut tx, rootblk, dir_layout)?
+    let is_new = tx.size(dirtbl)? == 0
+    if is_new { let _ = tx.append(dirtbl)? }
+    let node = BTPage.new(mut tx, rootblk, dir_layout)?
+    if is_new || node.get_num_recs(mut tx)? == 0 {
+        // Create the root block. A root always has an entry, so one without an entry comes from a
+        // transaction that created the files and then rolled back or crashed. The file stays in such a
+        // case, but nothing guarantees that its first block was formatted. Java goes on with the blocks
+        // as they are, and a search in an unformatted leaf then never ends. Java can insert into such a
+        // leaf, however, so records that are there have to stay.
+        let leafblk = simpledb.file.BlockId.new(leaftbl, 0)
+        let first = BTPage.new(mut tx, leafblk, leaf_layout)?
+        if first.get_num_recs(mut tx)? > 0 {
+            if first.get_flag(mut tx)? == 0 { first.set_flag(mut tx, -1)? }
+        } else {
+            first.format(mut tx, leafblk, -1)?
+        }
+        first.close(mut tx)?
         node.format(mut tx, rootblk, 0)?
         // insert initial directory entry
         let minval: simpledb.query.Constant = if dirsch.field_type("dataval")? == simpledb.record.INTEGER {
@@ -40,8 +53,8 @@ pub fn BTreeIndex.new(mut tx: simpledb.tx.Transaction, idxname: str, leaf_layout
             .Str("")
         }
         node.insert_dir(mut tx, 0, minval, 0)?
-        node.close(mut tx)?
     }
+    node.close(mut tx)?
     BTreeIndex { dir_layout, leaf_layout: leaf_layout.clone(), leaftbl, leaf: .None, rootblk }
 }
 

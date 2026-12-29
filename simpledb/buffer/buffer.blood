@@ -7,7 +7,8 @@ namespace simpledb.buffer
 pub struct Buffer {
     priv contents: simpledb.file.Page
     priv blk: Option<simpledb.file.BlockId>
-    priv pins: i32
+    /// Unsigned, so it cannot get negative. `unpin` has a contract instead.
+    priv pins: u32
     priv txnum: i32
     priv lsn: i32
 }
@@ -54,4 +55,10 @@ pub fn Buffer.flush(mut b: Buffer, fm: simpledb.file.FileMgr, lm: simpledb.log.L
 
 pub fn Buffer.pin(mut b: Buffer) { b.pins += 1 }
 
-pub fn Buffer.unpin(mut b: Buffer) { b.pins -= 1 }
+/// Java lets the count of an unpinned buffer get negative, which later hands out a pinned buffer. Only
+/// a wrong caller does that, so here it is a broken contract.
+pub fn Buffer.unpin(mut b: Buffer)
+    requires b.pins > 0
+{
+    b.pins -= 1
+}

@@ -10,7 +10,7 @@ pub fn CommitRecord.from_page(p: simpledb.file.Page) -> CommitRecord fails { sim
     CommitRecord { txnum: p.get_int(simpledb.file.INT_BYTES)? }
 }
 
-pub fn CommitRecord.op(_r: CommitRecord) -> i32 { COMMIT }
+pub fn CommitRecord.op(_r: CommitRecord) -> RecordType { COMMIT }
 
 pub fn CommitRecord.tx_number(r: CommitRecord) -> i32 { r.txnum }
 
@@ -22,7 +22,7 @@ pub fn CommitRecord.to_text(r: CommitRecord) -> str { "<COMMIT ${r.txnum}>" }
 /// Appends the record to the log: the operator, then the transaction number. Returns its LSN.
 pub fn CommitRecord.write_to_log(lm: simpledb.log.LogMgr, txnum: i32) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
     let p = simpledb.file.Page.new(2 * simpledb.file.INT_BYTES)
-    p.set_int(0, COMMIT)?
+    p.set_int(0, COMMIT.to_i32())?
     p.set_int(simpledb.file.INT_BYTES, txnum)?
     lm.append(p.into_bytes())?
 }

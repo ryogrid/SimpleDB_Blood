@@ -64,6 +64,9 @@ priv fn use_next_chunk(mut ms: MultibufferProductScan, mut tx: simpledb.tx.Trans
 }
 
 /// The last block of the chunk that starts at block `start`.
-priv fn chunk_end(start: i32, chunksize: i32, filesize: i32) -> i32 {
-    std.num.min(start + chunksize - 1, filesize - 1)
+priv fn chunk_end(start: i32, chunksize: i32, filesize: i32) -> i32
+    requires start >= 0 && start <= filesize && chunksize >= 0
+    ensures { end => end >= start - 1 && end < filesize }
+{
+    if chunksize <= filesize - start { start + chunksize - 1 } else { filesize - 1 }
 }

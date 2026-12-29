@@ -10,15 +10,19 @@ pub enum LogRecord {
     SetString(SetStringRecord)
 }
 
-pub const CHECKPOINT: i32 = 0
-pub const START: i32 = 1
-pub const COMMIT: i32 = 2
-pub const ROLLBACK: i32 = 3
-pub const SETINT: i32 = 4
-pub const SETSTRING: i32 = 5
+/// The code of a record type, as it is stored in the log. The bound makes a `match` over the six
+/// codes complete, so a new code without a case is a compile error.
+pub type RecordType = u32 where self <= 5
+
+pub const CHECKPOINT: u32 = 0
+pub const START: u32 = 1
+pub const COMMIT: u32 = 2
+pub const ROLLBACK: u32 = 3
+pub const SETINT: u32 = 4
+pub const SETSTRING: u32 = 5
 
 /// The record's type.
-pub fn LogRecord.op(rec: LogRecord) -> i32 {
+pub fn LogRecord.op(rec: LogRecord) -> RecordType {
     match rec {
         .Checkpoint(r) => r.op()
         .Start(r) => r.op()
@@ -69,13 +73,36 @@ pub fn LogRecord.to_text(rec: LogRecord) -> str {
 pub fn LogRecord.create_log_record(move bytes: Vec<u8>) -> LogRecord fails { simpledb.DbError } {
     let p = simpledb.file.Page.from_bytes(move bytes)
     let op = p.get_int(0)?
-    match op {
+    let .Some(kind) = RecordType.check(op.to_u32()) else {
+        fail simpledb.DbError.null_pointer("unknown log record type $op")
+    }
+    match kind {
         CHECKPOINT => .Checkpoint(CheckpointRecord.new())
         START => .Start(StartRecord.from_page(p)?)
         COMMIT => .Commit(CommitRecord.from_page(p)?)
         ROLLBACK => .Rollback(RollbackRecord.from_page(p)?)
         SETINT => .SetInt(SetIntRecord.from_page(p)?)
         SETSTRING => .SetString(SetStringRecord.from_page(p)?)
-        _ => fail simpledb.DbError.null_pointer("unknown log record type $op")
     }
+}
+
+/// Where a `SetIntRecord` or `SetStringRecord` keeps its fields after the operator.
+@derive(Copy)
+pub struct SetRecordFields {
+    tpos: i32
+    fpos: i32
+    bpos: i32
+    opos: i32
+    vpos: i32
+}
+
+/// `name_length` is the length of the file name. The contract rules out every overflow below.
+pub fn SetRecordFields.new(name_length: i32) -> SetRecordFields
+    requires name_length >= 0 && name_length <= 0x7FFF_0000
+{
+    let tpos = simpledb.file.INT_BYTES
+    let fpos = tpos + simpledb.file.INT_BYTES
+    let bpos = fpos + simpledb.file.INT_BYTES + name_length
+    let opos = bpos + simpledb.file.INT_BYTES
+    SetRecordFields { tpos, fpos, bpos, opos, vpos: opos + simpledb.file.INT_BYTES }
 }

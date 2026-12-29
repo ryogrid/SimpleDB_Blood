@@ -4,6 +4,8 @@ namespace simpledb.record
 pub struct RecordPage {
     priv blk: simpledb.file.BlockId
     priv layout: Layout
+    /// How many slots fit into the block, or -1 for a layout whose slots have no size.
+    priv slots: i32
 }
 
 pub const EMPTY: i32 = 0
@@ -12,7 +14,19 @@ pub const USED: i32 = 1
 /// Pins the block. Whoever creates the page unpins it.
 pub fn RecordPage.new(mut tx: simpledb.tx.Transaction, blk: simpledb.file.BlockId, layout: Layout) -> RecordPage needs { simpledb.System } fails { simpledb.DbError } {
     tx.pin(blk)?
-    RecordPage { blk: blk.clone(), layout: layout.clone() }
+    let size = layout.slot_size()
+    // The layout of an unknown table has a negative size. As in Java, every slot then counts as valid, and
+    // the first access fails.
+    let slots: i32 = if size > 0 { slot_count(tx.block_size(), size) } else if size < 0 { std.i32.MAX } else { -1 }
+    RecordPage { blk: blk.clone(), layout: layout.clone(), slots }
+}
+
+/// Computed once for a page, so that a scan compares each slot number with it instead of multiplying.
+priv fn slot_count(blocksize: i32, slotsize: i32) -> i32
+    requires blocksize >= 0 && slotsize >= 1
+    ensures { n => n >= 0 && n <= blocksize }
+{
+    blocksize / slotsize
 }
 
 pub fn RecordPage.get_int(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: i32, fldname: str) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
@@ -43,7 +57,7 @@ pub fn RecordPage.delete(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: 
 /// logged.
 pub fn RecordPage.format(rp: RecordPage, mut tx: simpledb.tx.Transaction) needs { simpledb.System } fails { simpledb.DbError } {
     let slot: i32 = 0
-    while is_valid_slot(rp, tx, slot)? {
+    while is_valid_slot(rp, slot)? {
         tx.set_int(rp.blk, offset(rp, slot), EMPTY, false)?
         let sch = rp.layout.schema()
         for fldname in sch.fields() {
@@ -79,18 +93,18 @@ priv fn set_flag(rp: RecordPage, mut tx: simpledb.tx.Transaction, slot: i32, fla
 }
 
 priv fn search_after(rp: RecordPage, mut tx: simpledb.tx.Transaction, after: i32, flag: i32) -> i32 needs { simpledb.System } fails { simpledb.DbError } {
-    let slot = after + 1
-    while is_valid_slot(rp, tx, slot)? {
+    let slot = std.i32.wrapping_add(after, 1)
+    while is_valid_slot(rp, slot)? {
         if tx.get_int(rp.blk, offset(rp, slot))? == flag { return slot }
         slot += 1
     }
     -1
 }
 
-priv fn is_valid_slot(rp: RecordPage, tx: simpledb.tx.Transaction, slot: i32) -> bool fails { simpledb.DbError } {
+priv fn is_valid_slot(rp: RecordPage, slot: i32) -> bool fails { simpledb.DbError } {
     // With slots of size 0, Java never gets to the end of the page.
-    if rp.layout.slot_size() == 0 { fail simpledb.DbError.runtime("the table has no slots") }
-    offset(rp, slot + 1) <= tx.block_size()
+    if rp.slots < 0 { fail simpledb.DbError.runtime("the table has no slots") }
+    slot < rp.slots
 }
 
 priv fn offset(rp: RecordPage, slot: i32) -> i32 {

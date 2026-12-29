@@ -1,0 +1,407 @@
+/// Crashes of the real engine on a simulated disk.
+///
+/// `tests/model/recovery_model.blood` proves the protocol. These tests stop the real code at every
+/// single write and sync that a workload makes, start the database again, and look at the values.
+namespace tests.crash
+
+const DIR: str = "db"
+const FILE: str = "blocks"
+
+/// How the machine stops.
+@derive(Copy, Eq)
+enum Crash {
+    /// The process is killed. Everything it has written stays.
+    Killed
+    /// Power loss: a write that was not synced is lost.
+    Lost
+    /// Power loss: a write that was not synced arrived all the same.
+    Arrived
+    /// Power loss: a write that was not synced may have arrived in part.
+    Torn(u64)
+}
+
+fn halt(c: Crash) needs { std.sim.Disk } {
+    match c {
+        .Killed => ()
+        .Lost => {
+            let t = std.tape.zeros()
+            std.sim.Disk.crash_from(mut t)
+        }
+        .Arrived => {
+            let t = std.Tape.replaying(Vec.filled<u64>(100, 1))
+            std.sim.Disk.crash_from(mut t)
+        }
+        .Torn(seed) => std.sim.Disk.crash(seed)
+    }
+}
+
+fn block(n: i32) -> simpledb.file.BlockId { simpledb.file.BlockId.new(FILE, n) }
+
+/// Every transaction ends with `abandon`, because the program may be dead by then.
+fn begin(db: simpledb.server.SimpleDB) -> simpledb.tx.Transaction needs { simpledb.System } fails { simpledb.DbError } {
+    let tx = db.new_tx()?
+    errdefer simpledb.tx.Transaction.abandon(move tx)
+    for b in 0..3 { tx.pin(block(b.to_i32()))? }
+    tx
+}
+
+/// Blocks 0, 1 and 2 with the values 1, 2 and 3, all of it on disk.
+fn set_up() needs { std.sim.Disk, simpledb.System } fails { simpledb.DbError, std.sys.IoError } {
+    let _ = std.sim.Disk.run(.Reset)?
+    let db = simpledb.server.SimpleDB.new_basic(DIR, 80, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    for _ in 0..3 { let _ = db.file_mgr().append(FILE)? }
+    let tx = begin(db)?
+    defer simpledb.tx.Transaction.abandon(move tx)
+    for b in 0..3 { tx.set_int(block(b.to_i32()), 0, b.to_i32() + 1, true)? }
+    tx.commit()?
+    sync_directory()?
+}
+
+/// SimpleDB never syncs the directory, so a file it has just created can disappear in a power loss. That
+/// is a gap of its own, and not what these tests are about.
+fn sync_directory() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(DIR, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// Which commits were reported to the client.
+@derive(Copy)
+struct Reported { first: bool = false, second: bool = false }
+
+/// Two interleaved transactions that commit, one that rolls back, and one that does not end. Pages of
+/// unfinished transactions are written on purpose, as a full buffer pool would do.
+fn work(mut done: Reported) needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic(DIR, 80, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let t1 = begin(db)?
+    defer simpledb.tx.Transaction.abandon(move t1)
+    let t2 = begin(db)?
+    defer simpledb.tx.Transaction.abandon(move t2)
+    t1.set_int(block(0), 0, 11, true)?
+    t2.set_int(block(2), 0, 21, true)?
+    db.buffer_mgr().flush_all(t2.number())?
+    t1.set_int(block(1), 0, 12, true)?
+    db.buffer_mgr().flush_all(t1.number())?
+    t1.set_int(block(0), 0, 13, true)?
+    t1.commit()?
+    done.first = true
+    let t3 = begin(db)?
+    defer simpledb.tx.Transaction.abandon(move t3)
+    t3.set_int(block(0), 0, 31, true)?
+    db.buffer_mgr().flush_all(t3.number())?
+    t3.set_int(block(1), 0, 32, true)?
+    t3.rollback()?
+    t2.commit()?
+    done.second = true
+    let t4 = begin(db)?
+    defer simpledb.tx.Transaction.abandon(move t4)
+    t4.set_int(block(1), 0, 41, true)?
+    t4.set_int(block(2), 0, 42, true)?
+    db.buffer_mgr().flush_all(t4.number())?
+}
+
+/// Starts the database again, and says what the blocks hold.
+fn restart() -> [i32; 3] needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic(DIR, 80, 8)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.abandon(move tx)
+    tx.recover()?
+    for b in 0..3 { tx.pin(block(b.to_i32()))? }
+    let values: [i32; 3] = [tx.get_int(block(0), 0)?, tx.get_int(block(1), 0)?, tx.get_int(block(2), 0)?]
+    tx.commit()?
+    values
+}
+
+/// Every transaction happened completely or not at all, and a reported one happened.
+fn correct(v: [i32; 3], done: Reported) -> bool {
+    let first = v[0] == 13 && v[1] == 12
+    let second = v[2] == 21
+    (first || (v[0] == 1 && v[1] == 2 && !done.first)) && (second || (v[2] == 3 && !done.second))
+}
+
+/// Arms the disk: from now on it stops at its `at`-th write or sync. 0 only counts them.
+fn arm(at: u64, before: bool) needs { std.sim.Disk } fails { std.sys.IoError } {
+    let _ = std.sim.Disk.run(.Cut { at, before })?
+}
+
+fn count() -> u64 needs { std.sim.Disk } fails { std.sys.IoError } {
+    if std.sim.Disk.run(.CutState)? is .Cut { edges, .. } { edges } else { 0 }
+}
+
+/// Stops the workload at one point, and says what the client knows.
+fn interrupted(at: u64, before: bool, c: Crash) -> Reported needs { std.sim.Disk, simpledb.System } fails { simpledb.DbError, std.sys.IoError } {
+    set_up()?
+    arm(at, before)?
+    let done = Reported {}
+    let _ = try work(mut done)
+    halt(c)
+    // The machine is on again.
+    arm(0, false)?
+    done
+}
+
+/// How many writes and syncs the workload makes.
+fn size_of_work() -> u64 needs { std.sim.Disk, simpledb.System } fails { simpledb.DbError, std.sys.IoError } {
+    set_up()?
+    arm(0, false)?
+    let done = Reported {}
+    work(mut done)?
+    count()?
+}
+
+test "whenever the program stops, recovery keeps reported commits and undoes the rest" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        let size = size_of_work()?
+        for at in 1..size + 1 {
+            for before in [true, false] {
+                for c in [Crash.Killed, .Lost, .Arrived] {
+                    let done = interrupted(at, before, c)?
+                    assert correct(restart()?, done)
+                    // Recovery that finds nothing to do changes nothing.
+                    assert correct(restart()?, done)
+                }
+            }
+        }
+        assert size > 40
+    }
+}
+
+test "a crash during recovery does no harm" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        let size = size_of_work()?
+        let runs: u64 = 0
+        for at in 1..size + 1 {
+            for c in [Crash.Killed, .Lost, .Arrived] {
+                let _ = interrupted(at, true, c)?
+                let _ = restart()?
+                let steps = count()?
+                for second in 1..steps + 1 {
+                    let done = interrupted(at, true, c)?
+                    arm(second, false)?
+                    let _ = try restart()
+                    halt(c)
+                    arm(0, false)?
+                    assert correct(restart()?, done)
+                    runs += 1
+                }
+            }
+        }
+        assert runs > 1000
+    }
+}
+
+// SQL
+
+const STATEMENTS: [str; 9] = [
+    "create table t (id int, name varchar(9))"
+    "create index byid on t (id)"
+    "insert into t (id, name) values (1, 'one')"
+    "insert into t (id, name) values (2, 'two')"
+    "insert into t (id, name) values (3, 'three')"
+    "update t set name = 'zwei' where id = 2"
+    "delete from t where id = 1"
+    "insert into t (id, name) values (4, 'four')"
+    "update t set id = 5 where name = 'three'"
+]
+
+/// The records of `t` after the first `n` statements, or `None` before there is a table.
+fn expected(n: u64) -> Option<str> {
+    match n {
+        0 => .None
+        1 | 2 => .Some("")
+        3 => .Some("1|one")
+        4 => .Some("1|one,2|two")
+        5 => .Some("1|one,2|two,3|three")
+        6 => .Some("1|one,2|zwei,3|three")
+        7 => .Some("2|zwei,3|three")
+        8 => .Some("2|zwei,3|three,4|four")
+        _ => .Some("2|zwei,4|four,5|three")
+    }
+}
+
+fn options(kind: simpledb.index.IndexKind) -> simpledb.server.Options {
+    simpledb.server.Options { update_planner: .Index, index_kind: kind }
+}
+
+/// Statements, the field that has an index after the second one, and the records after each number of
+/// statements.
+struct Workload { kind: simpledb.index.IndexKind, statements: Vec<str>, indexed: str, results: Vec<Option<str>> }
+
+fn small_workload(kind: simpledb.index.IndexKind) -> Workload {
+    let results: Vec<Option<str>> = []
+    for n in 0..STATEMENTS.len() + 1 { results.push(expected(n)) }
+    Workload { kind, statements: STATEMENTS.to_vec(), indexed: "id", results }
+}
+
+/// Three index records fit in a leaf, so the leaves split, one key gets overflow blocks, and deleting that
+/// key's first records brings others back from there. The results come from a database without an index
+/// and without crashes.
+fn large_workload() -> Workload needs { std.sys.Stdio, std.sys.Clock } fails { simpledb.DbError } {
+    let statements: Vec<str> = [
+        "create table t (id int, name varchar(100))"
+        "create index byname on t (name)"
+    ]
+    let names: [str; 9] = ["m", "m", "m", "m", "m", "c", "x", "a", "p"]
+    for id in 0..names.len() { statements.push("insert into t (id, name) values ($id, '${names[id]}')") }
+    for id in 0u64..3 { statements.push("delete from t where id = $id") }
+    statements.push("update t set name = 'd' where id = 3")
+    statements.push("insert into t (id, name) values (9, 'm')")
+    let results: Vec<Option<str>> = [.None]
+    provide { std.sys.MemFs } {
+        let db = simpledb.server.SimpleDB.new("plain")?
+        defer simpledb.server.SimpleDB.close(move db)
+        for q in statements {
+            if !q.starts_with("create index") { let _ = tests.support.update(db, q)? }
+            results.push(.Some(std.text.join(tests.support.sorted_query(db, "select id, name from t")?, ",")))
+        }
+    }
+    Workload { kind: .BTree, statements, indexed: "name", results }
+}
+
+/// Executes the statements, each in a transaction of its own, and counts those that were reported.
+fn execute(w: Workload, mut reported: u64) needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.with_options(DIR, options(w.kind))?
+    defer simpledb.server.SimpleDB.close(move db)
+    for q in w.statements {
+        let _ = tests.support.update(db, q)?
+        reported += 1
+    }
+}
+
+/// Whether the index finds each record of `t` exactly once, and nothing else.
+fn index_agrees(w: Workload, db: simpledb.server.SimpleDB, mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    let indexes = db.md_mgr()?.get_index_info("t", mut tx)?
+    let .Some(info) = indexes.get_view_str(w.indexed) else { return true }
+    let in_table: Vec<str> = []
+    let keys: Vec<simpledb.query.Constant> = []
+    let ts = simpledb.record.TableScan.new(mut tx, "t", db.md_mgr()?.get_layout("t", mut tx)?)?
+    while ts.next(mut tx)? {
+        let key = ts.get_val(mut tx, w.indexed)?
+        in_table.push("$key ${ts.get_rid()}")
+        if !keys.contains(key) { keys.push(move key) }
+    }
+    ts.close(mut tx)?
+    // Keys that some statement removes.
+    for old in 0i32..6 { if w.indexed == "id" && !keys.contains(.Int(old)) { keys.push(.Int(old)) } }
+    if w.indexed == "name" && !keys.contains(.Str("d")) { keys.push(.Str("d")) }
+    let in_index: Vec<str> = []
+    let idx = info.open(mut tx)?
+    for key in keys {
+        idx.before_first(mut tx, key)?
+        while idx.next(mut tx)? { in_index.push("$key ${idx.get_data_rid(mut tx)?}") }
+    }
+    idx.close(mut tx)?
+    in_table.sort()
+    in_index.sort()
+    in_table == in_index
+}
+
+/// Opens the database again. It has to hold the results of the first `reported` statements, or of one
+/// more. Then executes the remaining statements, and compares again.
+fn correct_after_restart(w: Workload, reported: u64) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.with_options(DIR, options(w.kind))?
+    defer simpledb.server.SimpleDB.close(move db)
+    let executed = reported
+    if reported < w.statements.len() && matches_state(w, db, reported + 1)? {
+        executed = reported + 1
+    } else if !matches_state(w, db, reported)? {
+        return false
+    }
+    for i in executed..w.statements.len() {
+        let _ = tests.support.update(db, w.statements[i])?
+        if !matches_state(w, db, i + 1)? { return false }
+    }
+    true
+}
+
+/// Whether the database is as it should be after the first `n` statements.
+fn matches_state(w: Workload, db: simpledb.server.SimpleDB, n: u64) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.close(move tx)
+    if db.md_mgr()?.get_layout("t", mut tx)?.slot_size() < 0 { return n == 0 }
+    let rows = tests.support.sorted_query(db, "select id, name from t")?
+    if w.results[n] != .Some(std.text.join(rows, ",")) { return false }
+    let has_index = db.md_mgr()?.get_index_info("t", mut tx)?.contains_str(w.indexed)
+    has_index == (n >= 2) && index_agrees(w, db, mut tx)?
+}
+
+/// Kills the process at every write and sync of the statements. The first start of the database is over
+/// by then. Returns the number of points, and those after which the database was wrong or did not open.
+fn kill_everywhere(w: Workload) -> (u64, u64) needs { std.sim.Disk, simpledb.System } fails { simpledb.DbError, std.sys.IoError } {
+    let points: u64 = 0
+    let wrong: u64 = 0
+    let at: u64 = 0
+    loop {
+        let _ = std.sim.Disk.run(.Reset)?
+        let db = simpledb.server.SimpleDB.with_options(DIR, options(w.kind))?
+        db.close()
+        arm(at, true)?
+        let reported: u64 = 0
+        let _ = try execute(w, mut reported)
+        let size = count()?
+        arm(0, false)?
+        if at > 0 {
+            let ok = (try correct_after_restart(w, reported)).ok() ?? false
+            points += 1
+            if !ok { wrong += 1 }
+        }
+        if at > 0 && size < at { return (points, wrong) }
+        at += 1
+    }
+}
+
+test "whenever a server is killed, each SQL statement has happened or not, and the rest can go on" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        for kind in [simpledb.index.IndexKind.BTree, .Hash] {
+            let (points, wrong) = kill_everywhere(small_workload(kind))?
+            assert points > 100 && wrong == 0
+        }
+    }
+}
+
+test "a killed server leaves no damage in a B-tree whose leaves split and overflow" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        let (points, wrong) = kill_everywhere(large_workload()?)?
+        assert points > 250 && wrong == 0
+    }
+}
+
+test "a server that is killed during its first start can start again" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        let at: u64 = 1
+        let failed: u64 = 0
+        let w = small_workload(.BTree)
+        loop {
+            let _ = std.sim.Disk.run(.Reset)?
+            arm(at, true)?
+            let reported: u64 = 0
+            let _ = try execute(w, mut reported)
+            let size = count()?
+            arm(0, false)?
+            if reported > 0 || size < at { break }
+            if !((try correct_after_restart(w, 0)).ok() ?? false) { failed += 1 }
+            at += 1
+        }
+        assert at > 40 && failed == 0
+    }
+}
+
+/// SimpleDB relies on a disk that writes a block completely or not at all. This test is here to keep that
+/// assumption visible: it fails when the assumption is no longer needed.
+test "recovery is not safe when a block is written in part" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        let size = size_of_work()?
+        let wrong: u64 = 0
+        for at in 1..size + 1 {
+            for seed in 0..16 {
+                let done = interrupted(at, true, .Torn(seed))?
+                let ok = if (try restart()) is .Ok(v) { correct(v, done) } else { false }
+                if !ok { wrong += 1 }
+            }
+        }
+        assert wrong > 0
+    }
+}

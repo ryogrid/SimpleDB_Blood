@@ -1,0 +1,383 @@
+/// Model checking of commit, rollback and recovery.
+///
+/// Two transactions change two blocks. Buffers reach the disk whenever the pool likes, the computer
+/// crashes at any moment, also during recovery, and after recovery two new transactions start with the
+/// same numbers, as they do in SimpleDB. What recovery does with a log record is not modelled: the model
+/// calls the real rule, `recovery_step`.
+///
+/// What is proved:
+///
+/// - Atomicity and durability: when recovery is over, every block has the value of the last transaction
+///   whose commit record reached the disk, and nothing of any other one.
+/// - A commit is reported only when its record is on disk.
+/// - Rollback restores the values that the blocks had before the transaction.
+///
+/// What the model takes for granted:
+///
+/// - The write of one block is atomic. SimpleDB needs that, and `crash_test` shows what happens to the
+///   real code when it is not so.
+/// - A rollback that has begun succeeds. If the disk fails during a rollback, the real code gives the
+///   locks back without a rollback record, as Java does.
+/// - Every change is logged. New blocks are formatted without a log record, which `crash_test` covers
+///   together with the first start of a database.
+namespace tests.model.recovery
+
+const BLOCKS: u64 = 2
+
+/// A log record: a type code of the real log, a transaction, and for a change the block and its old
+/// value.
+@derive(Copy, Eq, Hash)
+struct Rec { op: u32, tx: u8, blk: u8, old: u8 }
+
+@derive(Copy, Eq, Hash)
+enum Phase {
+    Ready
+    Active
+    /// The changed blocks go to disk, then comes the commit record.
+    Committing
+    /// The commit record is in the log, but maybe not on disk.
+    Logged
+    Reported
+    /// Goes back through the log. The number is that of the next record to look at, plus one.
+    Undoing(u8)
+    /// The changes are undone. The blocks go to disk, then comes the rollback record.
+    Undone
+    RolledBack
+}
+
+@derive(Copy, Eq, Hash)
+enum Mode {
+    Running
+    /// The recovery scan, with the number of the next record plus one and the transactions known to
+    /// have ended.
+    Scanning { at: u8, finished: u8 }
+    /// The scan is over. The blocks go to disk, then comes the checkpoint record.
+    Closing
+}
+
+@derive(Eq, Hash)
+struct State {
+    disk: [u8; 2]
+    /// The page in its buffer, which transaction changed it (3: recovery, 0: nobody), and the LSN of that change.
+    page: [u8; 2]
+    changed_by: [u8; 2]
+    lsn: [u8; 2]
+    log: Vec<Rec>
+    /// How many log records are on disk.
+    durable: u8
+    phases: [Phase; 2]
+    writes: [u8; 2]
+    mode: Mode
+    /// How often the computer has crashed.
+    crashes: u8
+    /// The value each block must have after recovery, according to the commit records on disk.
+    committed: [u8; 2]
+    /// The value each transaction gave each block, or 0.
+    wrote: [[u8; 2]; 2]
+    /// The value of each block before a transaction changed it, as long as the transaction is open.
+    before: [[u8; 2]; 2]
+    /// The next value to write, so that all are different.
+    next: u8
+}
+
+@derive(Copy, Eq, Hash)
+enum Act {
+    Begin(u8)
+    Write { tx: u8, blk: u8 }
+    Commit(u8)
+    Rollback(u8)
+    /// The next step of a commit or a rollback.
+    Go(u8)
+    FlushLog
+    /// The buffer of a block is written.
+    WritePage(u8)
+    Recover
+    Crash
+    Idle
+}
+
+@derive(Copy, Eq)
+enum Bug { No, PageBeforeLog, CommitBeforePages, ReportBeforeLog, UndoForwards, IgnoresRollback, NoCheckpoint, StopsAtStart, UndoesNothing, UndoesOneBlock }
+
+@derive(Copy)
+struct Model { writes: u8, crashes: u8, bug: Bug }
+
+fn append(mut s: State, op: u32, tx: u8, blk: u8, old: u8) { s.log.push(Rec { op, tx, blk, old }) }
+
+/// The log goes to disk. A commit counts from now on.
+fn flush_log(mut s: State) {
+    for i in s.durable.to_u64()..s.log.len() {
+        let r = s.log[i]
+        if r.op == simpledb.tx.recovery.COMMIT {
+            for b in 0..BLOCKS {
+                let v = s.wrote[r.tx.to_u64() - 1][b]
+                if v != 0 { s.committed[b] = v }
+            }
+        }
+    }
+    s.durable = s.log.len().to_u8()
+}
+
+/// Whether the page may go to disk. `Buffer.flush` first flushes the log up to the page's LSN; here that
+/// is a step of its own, so a crash can come between the two.
+fn may_write_page(m: Model, s: State, b: u64) -> bool {
+    s.changed_by[b] != 0 && (s.lsn[b] <= s.durable || m.bug is .PageBeforeLog)
+}
+
+/// Whether a page changed by `tx` is not on disk yet.
+fn has_dirty_pages(s: State, tx: u8) -> bool { s.changed_by[0] == tx || s.changed_by[1] == tx }
+
+fn is_open(p: Phase) -> bool { !(p is .Ready | .Reported | .RolledBack) }
+
+/// Whether the other transaction has an exclusive lock on the block.
+fn locked_by_other(s: State, tx: u8, blk: u8) -> bool {
+    let other = 2 - tx.to_u64()
+    s.wrote[other][blk] != 0 && is_open(s.phases[other])
+}
+
+fn undo(mut s: State, r: Rec, by: u8) {
+    if r.op == simpledb.tx.recovery.SETINT {
+        s.page[r.blk] = r.old
+        s.changed_by[r.blk] = by
+    }
+}
+
+/// `RecoveryMgr.do_rollback` and `rollback`, or the end of `commit`.
+fn go(m: Model, mut n: State, t: u64) -> bool {
+    let tx = t.to_u8() + 1
+    match n.phases[t] {
+        .Committing => {
+            if has_dirty_pages(n, tx) && !(m.bug is .CommitBeforePages) { return false }
+            append(mut n, simpledb.tx.recovery.COMMIT, tx, 0, 0)
+            n.phases[t] = .Logged
+        }
+        .Logged => {
+            if n.durable.to_u64() < n.log.len() && !(m.bug is .ReportBeforeLog) { return false }
+            n.phases[t] = .Reported
+            n.before[t] = [0, 0]
+        }
+        .Undoing(at) => {
+            let r = n.log[at.to_u64() - 1]
+            if r.tx == tx && r.op == simpledb.tx.recovery.START {
+                n.phases[t] = .Undone
+            } else {
+                let forgotten = m.bug is .UndoesNothing || (m.bug is .UndoesOneBlock && r.blk == 1)
+                if r.tx == tx && !forgotten { undo(mut n, r, tx) }
+                n.phases[t] = .Undoing(at - 1)
+            }
+        }
+        .Undone => {
+            if has_dirty_pages(n, tx) { return false }
+            append(mut n, simpledb.tx.recovery.ROLLBACK, tx, 0, 0)
+            n.phases[t] = .RolledBack
+            n.before[t] = [0, 0]
+        }
+        _ => return false
+    }
+    true
+}
+
+/// `RecoveryMgr.do_recover`, one record at a time, and the end of `recover`.
+fn recover(m: Model, mut n: State) -> bool {
+    match n.mode {
+        .Running => return false
+        .Scanning { at, finished } => {
+            if at == 0 {
+                n.mode = .Closing
+                return true
+            }
+            // The planted fault reads the log from its start.
+            let index = if m.bug is .UndoForwards { n.log.len() - at.to_u64() } else { at.to_u64() - 1 }
+            let r = n.log[index]
+            let mask: u8 = if r.tx == 0 { 0 } else { 1u8 << r.tx }
+            if m.bug is .StopsAtStart && r.op == simpledb.tx.recovery.START {
+                n.mode = .Closing
+                return true
+            }
+            let ignored = m.bug is .IgnoresRollback && r.op == simpledb.tx.recovery.ROLLBACK
+            match simpledb.tx.recovery.recovery_step(simpledb.tx.recovery.RecordType(r.op), (finished & mask) != 0) {
+                .Stop => { n.mode = .Closing }
+                .Finish => { n.mode = .Scanning { at: at - 1, finished: if ignored { finished } else { finished | mask } } }
+                .Undo => {
+                    undo(mut n, r, 3)
+                    n.mode = .Scanning { at: at - 1, finished }
+                }
+                .Skip => { n.mode = .Scanning { at: at - 1, finished } }
+            }
+        }
+        .Closing => {
+            if has_dirty_pages(n, 3) { return false }
+            if !(m.bug is .NoCheckpoint) {
+                // The record goes to disk before anything else happens.
+                append(mut n, simpledb.tx.recovery.CHECKPOINT, 0, 0, 0)
+                flush_log(mut n)
+                forget_past(mut n)
+            }
+            n.mode = .Running
+            n.phases = [.Ready, .Ready]
+            n.writes = [0, 0]
+            n.wrote = [[0, 0], [0, 0]]
+            n.before = [[0, 0], [0, 0]]
+        }
+    }
+    true
+}
+
+/// Nobody reads the log beyond a checkpoint, and only whether values are the same matters, not which
+/// they are. So all states right after a correct recovery are one. This keeps the model small.
+fn forget_past(mut n: State) {
+    if n.disk != n.committed { return }
+    n.log = [n.log[n.log.len() - 1]]
+    n.durable = 1
+    n.lsn = [0, 0]
+    n.disk = [1, 2]
+    n.page = [1, 2]
+    n.committed = [1, 2]
+    n.next = 3
+}
+
+/// Everything in memory is gone.
+fn crash(mut n: State) {
+    n.log.truncate(n.durable.to_u64())
+    n.page = n.disk
+    n.changed_by = [0, 0]
+    n.lsn = [0, 0]
+    n.phases = [.Ready, .Ready]
+    n.crashes += 1
+    n.mode = .Scanning { at: n.log.len().to_u8(), finished: 0 }
+}
+
+/// Nothing has happened since the last start.
+fn is_fresh(s: State) -> bool { s.mode is .Running && s.phases[0] is .Ready && s.phases[1] is .Ready }
+
+/// Recovery from the last crash that the model allows is over. New transactions could only show again
+/// what the first ones did, so the run ends here.
+fn is_last(m: Model, s: State) -> bool { is_fresh(s) && s.crashes == m.crashes && m.crashes > 0 }
+
+fn at_rest(s: State) -> bool {
+    s.mode is .Running && !is_open(s.phases[0]) && !is_open(s.phases[1]) && !(s.phases[0] is .Ready) && !(s.phases[1] is .Ready)
+        && s.changed_by[0] == 0 && s.changed_by[1] == 0 && s.durable.to_u64() == s.log.len()
+}
+
+fn step(m: Model, s: State, a: Act) -> Option<State> {
+    let n = s.clone()
+    let running = s.mode is .Running
+    match a {
+        .Begin(t) => {
+            if !running || !(s.phases[t] is .Ready) || is_last(m, s) { return .None }
+            append(mut n, simpledb.tx.recovery.START, t + 1, 0, 0)
+            n.phases[t] = .Active
+        }
+        .Write { tx, blk } => {
+            let t = tx.to_u64() - 1
+            if !running || !(s.phases[t] is .Active) || s.writes[t] == m.writes || locked_by_other(s, tx, blk) { return .None }
+            append(mut n, simpledb.tx.recovery.SETINT, tx, blk, s.page[blk])
+            if s.wrote[t][blk] == 0 { n.before[t][blk] = s.page[blk] }
+            n.page[blk] = s.next
+            n.changed_by[blk] = tx
+            n.lsn[blk] = n.log.len().to_u8()
+            n.wrote[t][blk] = s.next
+            n.writes[t] += 1
+            n.next += 1
+        }
+        .Commit(t) => {
+            if !(s.phases[t] is .Active) { return .None }
+            n.phases[t] = .Committing
+        }
+        .Rollback(t) => {
+            if !(s.phases[t] is .Active) { return .None }
+            n.phases[t] = .Undoing(s.log.len().to_u8())
+        }
+        .Go(t) => if !running || !go(m, mut n, t.to_u64()) { return .None }
+        .FlushLog => {
+            if s.durable.to_u64() == s.log.len() { return .None }
+            flush_log(mut n)
+        }
+        .WritePage(b) => {
+            if !may_write_page(m, s, b.to_u64()) { return .None }
+            n.disk[b] = s.page[b]
+            n.changed_by[b] = 0
+        }
+        .Recover => if !recover(m, mut n) { return .None }
+        .Crash => {
+            if s.crashes == m.crashes { return .None }
+            crash(mut n)
+        }
+        .Idle => if !at_rest(s) && !is_last(m, s) { return .None }
+    }
+    .Some(n)
+}
+
+fn all_actions() -> Vec<Act> {
+    [
+        .Begin(0), .Begin(1), .Commit(0), .Commit(1), .Rollback(0), .Rollback(1), .Go(0), .Go(1)
+        .Write { tx: 1, blk: 0 }, .Write { tx: 1, blk: 1 }, .Write { tx: 2, blk: 0 }, .Write { tx: 2, blk: 1 }
+        .FlushLog, .WritePage(0), .WritePage(1), .Recover, .Crash, .Idle
+    ]
+}
+
+fn commit_is_durable(s: State, tx: u8) -> bool {
+    for r in s.log[..s.durable.to_u64()] {
+        if r.op == simpledb.tx.recovery.COMMIT && r.tx == tx { return true }
+    }
+    false
+}
+
+fn broken(op: str, what: str) -> verify.FailureId { verify.FailureId.invariant(op, .Custom(what.clone())) }
+
+impl verify.Model<State, Act> for Model {
+    fn init(_m: Self, mut out: Vec<State>) {
+        out.push(State {
+            disk: [0, 0], page: [0, 0], changed_by: [0, 0], lsn: [0, 0], log: [], durable: 0
+            phases: [.Ready, .Ready], writes: [0, 0], mode: .Running, crashes: 0
+            committed: [0, 0], wrote: [[0, 0], [0, 0]], before: [[0, 0], [0, 0]], next: 1
+        })
+    }
+    fn actions(m: Self, s: State, mut out: Vec<Act>) {
+        for a in all_actions() { if step(m, s, a) is .Some(_) { out.push(a) } }
+    }
+    fn step(m: Self, s: State, a: Act) -> Option<State> { step(m, s, a) }
+    fn check(_m: Self, s: State, mut out: Vec<verify.FailureId>) {
+        let fresh = is_fresh(s)
+        for b in 0..BLOCKS {
+            // Right after recovery, nothing has changed since.
+            if fresh && (s.disk[b] != s.committed[b] || s.page[b] != s.committed[b]) { out.push(broken("recovery", "wrong value")) }
+        }
+        for t in 0..2 {
+            let tx = t.to_u8() + 1
+            if s.phases[t] is .Reported && !commit_is_durable(s, tx) { out.push(broken("commit", "reported too early")) }
+            for b in 0..BLOCKS {
+                // The locks are still there, so nobody else can have changed the block.
+                if s.phases[t] is .Undone && s.wrote[t][b] != 0 && s.page[b] != s.before[t][b] { out.push(broken("rollback", "wrong value")) }
+            }
+        }
+    }
+}
+
+fn walk(writes: u8, crashes: u8, bug: Bug) -> verify.Explored<State, Act, verify.Exact<Model, State>> {
+    verify.spec<Model, State, Act>(Model { writes, crashes, bug }).try_explore(.{ name: "recovery", max_states: .Some(6_000_000), deadlock: true })
+}
+
+test "recovery restores exactly the committed values after a crash at any moment" {
+    let found = walk(2, 1, .No)
+    found.verdict.assert_proved()
+}
+
+test "a second crash, during recovery or after it, does no harm either" {
+    let found = walk(1, 2, .No)
+    found.verdict.assert_proved()
+}
+
+test "planted faults in recovery are caught" {
+    verify.assert_all_break([
+        verify.breaks("page before log", walk(1, 1, .PageBeforeLog).verdict, op: .Some("recovery"), kind: .Some(.Custom("wrong value")))
+        verify.breaks("commit record before the pages", walk(1, 1, .CommitBeforePages).verdict, op: .Some("recovery"), kind: .Some(.Custom("wrong value")))
+        verify.breaks("commit reported before the log is on disk", walk(1, 1, .ReportBeforeLog).verdict, op: .Some("commit"), kind: .Some(.Custom("reported too early")))
+        verify.breaks("undo from the start of the log", walk(2, 1, .UndoForwards).verdict, op: .Some("recovery"), kind: .Some(.Custom("wrong value")))
+        verify.breaks("ignores rollback records", walk(1, 1, .IgnoresRollback).verdict, op: .Some("recovery"), kind: .Some(.Custom("wrong value")))
+        verify.breaks("no checkpoint after recovery", walk(1, 2, .NoCheckpoint).verdict, op: .Some("recovery"), kind: .Some(.Custom("wrong value")))
+        verify.breaks("stops at a start record", walk(1, 1, .StopsAtStart).verdict, op: .Some("recovery"), kind: .Some(.Custom("wrong value")))
+        verify.breaks("rollback undoes nothing", walk(1, 1, .UndoesNothing).verdict, op: .Some("rollback"), kind: .Some(.Custom("wrong value")))
+        verify.breaks("rollback forgets a block", walk(1, 1, .UndoesOneBlock).verdict, op: .Some("rollback"), kind: .Some(.Custom("wrong value")))
+    ])
+}

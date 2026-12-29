@@ -62,6 +62,9 @@ priv fn initialize(db: SimpleDB, options: Options) -> simpledb.metadata.Metadata
     } else {
         simpledb.println("recovering existing database")
         tx.recover()?
+        // The catalog is created in one transaction. If the program died in it, recovery has undone it, and
+        // it has to be created again. Java does not, and cannot open such a database any more.
+        if !simpledb.metadata.MetadataMgr.exists(mut tx)? { isnew = true }
     }
     let mdm = simpledb.metadata.MetadataMgr.new(isnew, options.index_kind, mut tx)?
     errdefer simpledb.metadata.MetadataMgr.close(move mdm)

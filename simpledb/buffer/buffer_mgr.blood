@@ -57,11 +57,7 @@ pub fn BufferMgr.flush_all(bm: BufferMgr, txnum: i32) needs { std.sys.Fs } fails
 /// Unpins a buffer. If nobody pins it any more, wakes the waiting tasks.
 pub fn BufferMgr.unpin(bm: BufferMgr, buff: u64) {
     bm.pool.with_mutex { mut p =>
-        p.buffers[buff].unpin()
-        if !p.buffers[buff].is_pinned() {
-            p.num_available += 1
-            p.unpinned.notify_all()
-        }
+        if release_pin(mut p, buff) { p.unpinned.notify_all() }
     }
 }
 
@@ -117,9 +113,27 @@ priv fn try_to_pin(fm: simpledb.file.FileMgr, lm: simpledb.log.LogMgr, mut p: Bu
             i
         }
     }
-    if !p.buffers[i].is_pinned() { p.num_available -= 1 }
-    p.buffers[i].pin()
+    add_pin(mut p, i)
     .Some(i)
+}
+
+/// One check of the index on entry replaces one for each access. The same goes for `release_pin`.
+priv fn add_pin(mut p: BufferPool, i: u64)
+    requires i < p.buffers.len()
+{
+    let was_free = !p.buffers[i].is_pinned()
+    p.buffers[i].pin()
+    if was_free { p.num_available -= 1 }
+}
+
+/// Takes one pin off the buffer, and says whether that was the last.
+priv fn release_pin(mut p: BufferPool, i: u64) -> bool
+    requires i < p.buffers.len()
+{
+    p.buffers[i].unpin()
+    if p.buffers[i].is_pinned() { return false }
+    p.num_available += 1
+    true
 }
 
 priv fn find_existing_buffer(p: BufferPool, blk: simpledb.file.BlockId) -> Option<u64> {

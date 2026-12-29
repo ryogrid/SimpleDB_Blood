@@ -6,10 +6,14 @@ namespace simpledb.file
 /// `close` closes them. The mutex takes the place of Java's `synchronized` methods.
 pub linear struct FileMgr {
     priv db_directory: str
-    priv blocksize: i32
+    priv blocksize: BlockSize
     priv is_new: bool
     priv open_files: std.sync.Shared<std.sync.Mutex<OpenFiles>>
 }
+
+/// The size of a block in bytes, at least 1. The type rules out a division by zero when a file size
+/// is turned into a number of blocks.
+pub type BlockSize = u32 where self >= 1 && self <= 0x7FFF_FFFF
 
 priv linear struct OpenFiles {
     index: Map<str, u64>
@@ -25,12 +29,13 @@ priv const LOCK_FILE: str = "simpledb.log"
 /// The Java version lets a directory be opened twice at once, which corrupts it. Here the second
 /// open fails.
 pub fn FileMgr.new(db_directory: str, blocksize: i32) -> FileMgr needs { std.sys.Fs } fails { simpledb.DbError } {
+    if blocksize < 1 { fail simpledb.DbError.runtime("bad block size $blocksize") }
     let is_new = !(std.sys.Fs.exists(db_directory) catch { _ => fail cannot("access", db_directory) })
     if is_new { std.sys.Fs.make_dir_all(db_directory) catch { _ => fail cannot("create", db_directory) } }
     let files = OpenFiles { index: Map.new(), fds: Vec.new_linear<std.os.Fd>() }
     let fm = FileMgr {
         db_directory: db_directory.clone(),
-        blocksize,
+        blocksize: BlockSize(blocksize.to_u32()),
         is_new,
         open_files: std.sync.Shared.new_mutex(move files),
     }
@@ -94,7 +99,7 @@ pub fn FileMgr.append(fm: FileMgr, filename: str) -> BlockId needs { std.sys.Fs 
     fm.open_files.with_mutex { mut files =>
         let i = get_file(fm.db_directory, mut files, filename)?
         let size = std.sys.Fs.size(files.fds[i]) catch { _ => fail cannot("access", filename) }
-        let blknum = size / fm.blocksize.to_u64()
+        let blknum = whole_blocks(size, fm.blocksize)
         let blk = BlockId.new(filename, blknum.to_i32())
         let b: Vec<u8> = Vec.filled(fm.blocksize.to_u64(), 0)
         write_block(files.fds[i], blknum * fm.blocksize.to_u64(), b) catch {
@@ -109,13 +114,13 @@ pub fn FileMgr.length(fm: FileMgr, filename: str) -> i32 needs { std.sys.Fs } fa
     fm.open_files.with_mutex { mut files =>
         let i = get_file(fm.db_directory, mut files, filename)?
         let size = std.sys.Fs.size(files.fds[i]) catch { _ => fail cannot("access", filename) }
-        (size / fm.blocksize.to_u64()).to_i32()
+        whole_blocks(size, fm.blocksize).to_i32()
     }
 }
 
 pub fn FileMgr.is_new(fm: FileMgr) -> bool { fm.is_new }
 
-pub fn FileMgr.block_size(fm: FileMgr) -> i32 { fm.blocksize }
+pub fn FileMgr.block_size(fm: FileMgr) -> i32 { fm.blocksize.to_i32() }
 
 /// The position of the open file in `files.fds`, opening or creating it if necessary.
 priv fn get_file(dir: str, mut files: OpenFiles, filename: str) -> u64 needs { std.sys.Fs } fails { simpledb.DbError } {
@@ -125,6 +130,14 @@ priv fn get_file(dir: str, mut files: OpenFiles, filename: str) -> u64 needs { s
     let i = files.fds.len_linear() - 1
     files.index.insert(filename.clone(), i)
     i
+}
+
+/// The number of blocks in `size` bytes. A refined parameter gives the bounds prover nothing yet, so
+/// the contract repeats what the type says.
+priv fn whole_blocks(size: u64, blocksize: BlockSize) -> u64
+    requires blocksize >= 1
+{
+    size / blocksize.to_u64()
 }
 
 /// Java opens its files in mode `rws`, which writes through to the disk.

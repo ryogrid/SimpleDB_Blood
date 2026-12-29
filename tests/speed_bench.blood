@@ -1,0 +1,77 @@
+/// Speed of the code that every query runs through. Run with `blood bench`.
+namespace tests.speed
+
+priv const QUERY: str = "select sname, dname, gradyear from student, dept where majorid = did and gradyear = 2020 and dname = 'computer science'"
+
+pub fn bench_page_get_int(mut b: std.perf.Bencher) -> u64 {
+    let p = simpledb.file.Page.new(400)
+    let _ = try p.set_int(80, 12345)
+    let sum: u64 = 0
+    while b.step() {
+        let offset: i32 = 0
+        while offset < 400 {
+            sum = sum.wrapping_add(((try p.get_int(offset)).ok() ?? -1).to_u32().to_u64())
+            offset += 4
+        }
+    }
+    sum
+}
+
+pub fn bench_page_set_int(mut b: std.perf.Bencher) -> u64 {
+    let p = simpledb.file.Page.new(400)
+    let n: i32 = 0
+    while b.step() {
+        let offset: i32 = 0
+        n = std.i32.wrapping_add(n, 1)
+        while offset < 400 {
+            let _ = try p.set_int(offset, n)
+            offset += 4
+        }
+    }
+    p.contents()[3].to_u64()
+}
+
+pub fn bench_page_get_string(mut b: std.perf.Bencher) -> u64 {
+    let p = simpledb.file.Page.new(400)
+    let _ = try p.set_string(40, "computer science and engineering")
+    let sum: u64 = 0
+    while b.step() { sum = sum.wrapping_add(((try p.get_string(40)).ok() ?? "").len()) }
+    sum
+}
+
+pub fn bench_page_set_string(mut b: std.perf.Bencher) -> u64 {
+    let p = simpledb.file.Page.new(400)
+    while b.step() { let _ = try p.set_string(40, "computer science and engineering") }
+    p.contents()[43].to_u64()
+}
+
+pub fn bench_tokenize(mut b: std.perf.Bencher) -> u64 {
+    let sum: u64 = 0
+    while b.step() {
+        let t = simpledb.parse.StreamTokenizer.new(QUERY, true)
+        while t.next_token() != simpledb.parse.TT_EOF { sum = sum.wrapping_add(1) }
+    }
+    sum
+}
+
+pub fn bench_parse_query(mut b: std.perf.Bencher) -> u64 {
+    let sum: u64 = 0
+    while b.step() {
+        let p = simpledb.parse.Parser.new(QUERY)
+        if (try p.query()) is .Ok(_) { sum = sum.wrapping_add(1) }
+    }
+    sum
+}
+
+pub fn bench_message_round_trip(mut b: std.perf.Bencher) -> u64 {
+    let sum: u64 = 0
+    while b.step() {
+        let m = simpledb.jdbc.network.Message.new(7)
+        m.put_int(3)
+        m.put_string("gradyear")
+        let _ = try m.get_int()
+        let _ = try m.get_int()
+        sum = sum.wrapping_add(((try m.get_string()).ok() ?? "").len())
+    }
+    sum
+}

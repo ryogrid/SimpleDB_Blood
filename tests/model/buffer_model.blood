@@ -1,0 +1,313 @@
+/// Model checking of the buffer pool, and a comparison of `BufferMgr` with the model.
+///
+/// Two buffers serve three blocks. Two transactions pin, change, unpin and flush them in every order.
+///
+/// What is proved about the model:
+///
+/// - No block is in two buffers, and the count of available buffers is right.
+/// - A pinned buffer keeps its block.
+/// - No change gets lost: the newest value of a block is in its buffer, or on disk if it has none.
+/// - Write-ahead logging: no value reaches the disk before the log record that describes the change.
+///
+/// Every change in the model is logged and is one step. In `Transaction.set_int` it is three: the log
+/// record, the page, and the note who changed it. The pin and the exclusive lock of the transaction keep
+/// others away in between.
+///
+/// Then the real `BufferMgr` and `LogMgr` go through every transition of a smaller model on a simulated disk,
+/// and have to show the same buffers, pages, disk blocks and log after each one.
+namespace tests.model.buffers
+
+const BUFFERS: u64 = 2
+const BLOCKS: u64 = 3
+
+@derive(Copy, Eq, Hash)
+struct Buffer {
+    /// The block, counted from 1, or 0 if there is none.
+    blk: u8
+    pins: u8
+    /// The transaction that changed the page, or 0 if the page is clean.
+    tx: u8
+    lsn: u8
+    /// The value on the page. Every change stores its own LSN, so values are never the same by chance.
+    val: u8
+}
+
+@derive(Copy, Eq, Hash)
+struct State {
+    buffers: [Buffer; 2]
+    available: u8
+    /// The value of each block on disk, and the newest one anywhere.
+    disk: [u8; 3]
+    newest: [u8; 3]
+    /// `LogTail.latest_lsn` and `last_saved_lsn`
+    latest_lsn: u8
+    last_saved_lsn: u8
+    /// How many log records are on disk.
+    durable: u8
+    /// A buffer lost its block while somebody had it pinned.
+    robbed: bool
+}
+
+@derive(Copy, Eq, Hash)
+enum Act {
+    Pin(u8)
+    Unpin(u8)
+    Change { buffer: u8, tx: u8 }
+    FlushAll(u8)
+}
+
+@derive(Copy, Eq)
+enum Bug { No, ReplacesPinned, LogNotFlushed, PageNotFlushed, AlwaysNewBuffer, CountsEveryUnpin }
+
+@derive(Copy)
+struct Model { changes: u8, bug: Bug }
+
+/// `Buffer.flush`
+fn flush(m: Model, mut s: State, i: u64) {
+    let b = s.buffers[i]
+    if b.tx == 0 { return }
+    if b.lsn >= s.last_saved_lsn && !(m.bug is .LogNotFlushed) {
+        s.last_saved_lsn = s.latest_lsn
+        s.durable = s.latest_lsn
+    }
+    s.disk[b.blk.to_u64() - 1] = b.val
+    s.buffers[i].tx = 0
+}
+
+fn holder(s: State, blk: u8) -> Option<u64> {
+    for i in 0..BUFFERS { if s.buffers[i].blk == blk { return .Some(i) } }
+    .None
+}
+
+fn pin(m: Model, s: State, blk: u8) -> Option<State> {
+    let n = s
+    let i = BUFFERS
+    if holder(s, blk) is .Some(h) && !(m.bug is .AlwaysNewBuffer) {
+        i = h
+    } else {
+        for k in 0..BUFFERS { if i == BUFFERS && (s.buffers[k].pins == 0 || m.bug is .ReplacesPinned) { i = k } }
+        if i == BUFFERS { return .None }
+        if s.buffers[i].pins > 0 { n.robbed = true }
+        if !(m.bug is .PageNotFlushed) { flush(m, mut n, i) }
+        n.buffers[i] = Buffer { blk, pins: 0, tx: 0, lsn: s.buffers[i].lsn, val: n.disk[blk.to_u64() - 1] }
+    }
+    // Two pins are enough to tell "still pinned" from "free".
+    if n.buffers[i].pins == 2 { return .None }
+    if n.buffers[i].pins == 0 { n.available -= 1 }
+    n.buffers[i].pins += 1
+    .Some(n)
+}
+
+/// Whether the model leaves the action out although the real one is possible.
+fn beyond_limits(s: State, a: Act) -> bool {
+    if a is .Pin(blk) && holder(s, blk) is .Some(i) { s.buffers[i].pins == 2 } else { false }
+}
+
+fn step(m: Model, s: State, a: Act) -> Option<State> {
+    let n = s
+    match a {
+        .Pin(blk) => return pin(m, s, blk)
+        .Unpin(b) => {
+            let i = b.to_u64()
+            if s.buffers[i].pins == 0 { return .None }
+            n.buffers[i].pins -= 1
+            if n.buffers[i].pins == 0 || m.bug is .CountsEveryUnpin { n.available += 1 }
+        }
+        .Change { buffer, tx } => {
+            let i = buffer.to_u64()
+            if s.buffers[i].pins == 0 || s.latest_lsn == m.changes { return .None }
+            n.latest_lsn += 1
+            let lsn = n.latest_lsn
+            n.buffers[i].tx = tx
+            n.buffers[i].lsn = lsn
+            n.buffers[i].val = lsn
+            n.newest[s.buffers[i].blk.to_u64() - 1] = lsn
+        }
+        .FlushAll(tx) => for i in 0..BUFFERS { if n.buffers[i].tx == tx { flush(m, mut n, i) } }
+    }
+    .Some(n)
+}
+
+fn all_actions() -> Vec<Act> {
+    [
+        .Pin(1), .Pin(2), .Pin(3), .Unpin(0), .Unpin(1), .FlushAll(1), .FlushAll(2)
+        .Change { buffer: 0, tx: 1 }, .Change { buffer: 0, tx: 2 }
+        .Change { buffer: 1, tx: 1 }, .Change { buffer: 1, tx: 2 }
+    ]
+}
+
+fn broken(op: str, what: str) -> verify.FailureId { verify.FailureId.invariant(op, .Custom(what.clone())) }
+
+impl verify.Model<State, Act> for Model {
+    fn init(_m: Self, mut out: Vec<State>) {
+        let free = Buffer { blk: 0, pins: 0, tx: 0, lsn: 0, val: 0 }
+        out.push(State {
+            buffers: [free, free], available: 2, disk: [0, 0, 0], newest: [0, 0, 0]
+            latest_lsn: 0, last_saved_lsn: 0, durable: 0, robbed: false
+        })
+    }
+    fn actions(m: Self, s: State, mut out: Vec<Act>) {
+        for a in all_actions() { if step(m, s, a) is .Some(_) { out.push(a) } }
+    }
+    fn step(m: Self, s: State, a: Act) -> Option<State> { step(m, s, a) }
+    fn check(_m: Self, s: State, mut out: Vec<verify.FailureId>) {
+        if s.buffers[0].blk != 0 && s.buffers[0].blk == s.buffers[1].blk { out.push(broken("pool", "block twice")) }
+        let free: u8 = 0
+        for i in 0..BUFFERS { if s.buffers[i].pins == 0 { free += 1 } }
+        if free != s.available { out.push(broken("pool", "available")) }
+        if s.robbed { out.push(broken("pool", "pinned buffer replaced")) }
+        for b in 0..BLOCKS {
+            let here = if holder(s, b.to_u8() + 1) is .Some(i) { s.buffers[i].val } else { s.disk[b] }
+            if here != s.newest[b] { out.push(broken("page", "change lost")) }
+            if s.disk[b] > s.durable { out.push(broken("log", "not written ahead")) }
+        }
+    }
+}
+
+fn walk(changes: u8, bug: Bug) -> verify.Explored<State, Act, verify.Exact<Model, State>> {
+    verify.spec<Model, State, Act>(Model { changes, bug }).try_explore(.{ name: "buffers", deadlock: true })
+}
+
+test "the buffer pool keeps pinned blocks, loses no change, and writes the log first" {
+    let found = walk(4, .No)
+    found.verdict.assert_proved()
+}
+
+test "planted faults in the buffer pool are caught" {
+    verify.assert_all_break([
+        verify.breaks("replaces a pinned buffer", walk(2, .ReplacesPinned).verdict, op: .Some("pool"), kind: .None)
+        verify.breaks("does not flush the log", walk(2, .LogNotFlushed).verdict, op: .Some("log"), kind: .None)
+        verify.breaks("does not flush the page", walk(2, .PageNotFlushed).verdict, op: .Some("page"), kind: .None)
+        verify.breaks("does not look for the block", walk(2, .AlwaysNewBuffer).verdict, op: .Some("pool"), kind: .Some(.Custom("block twice")))
+        verify.breaks("counts every unpin", walk(2, .CountsEveryUnpin).verdict, op: .Some("pool"), kind: .Some(.Custom("available")))
+    ])
+}
+
+// The real buffer manager
+
+const FILE: str = "blocks"
+const LOG: str = "log"
+const BLOCK_SIZE: i32 = 80
+
+linear struct Real {
+    fm: simpledb.file.FileMgr
+    lm: simpledb.log.LogMgr
+    bm: simpledb.buffer.BufferMgr
+    dir: str
+}
+
+fn block(blk: u8) -> simpledb.file.BlockId { simpledb.file.BlockId.new(FILE, blk.to_i32() - 1) }
+
+fn Real.open(dir: str) -> Real needs { std.sys.Fs } fails { simpledb.DbError } {
+    let fm = simpledb.file.FileMgr.new(dir, BLOCK_SIZE)?
+    errdefer simpledb.file.FileMgr.close(move fm)
+    for _ in 0..BLOCKS { let _ = fm.append(FILE)? }
+    let lm = simpledb.log.LogMgr.new(fm, LOG)?
+    let bm = simpledb.buffer.BufferMgr.new(fm, lm, BUFFERS.to_i32())
+    Real { fm, lm, bm, dir: dir.clone() }
+}
+
+fn Real.close(move r: Real) needs { std.sys.Fs } {
+    let Real { fm, lm, bm, dir: _ } = move r
+    bm.close()
+    lm.close()
+    fm.close()
+}
+
+/// `false` if `BufferMgr.pin` gave up.
+fn Real.apply(r: Real, a: Act) -> bool needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
+    match a {
+        .Pin(blk) => match (try r.bm.pin(block(blk))) {
+            .Ok(_) => ()
+            .Err(.BufferAbort) => return false
+            .Err(e) => fail e
+        }
+        .Unpin(b) => r.bm.unpin(b.to_u64())
+        .Change { buffer, tx } => {
+            let rec: [u8; 4] = [0, 0, 0, tx]
+            let lsn = r.lm.append(rec)?
+            r.bm.set_int(buffer.to_u64(), 0, lsn)?
+            r.bm.set_modified(buffer.to_u64(), tx.to_i32(), lsn)
+        }
+        .FlushAll(tx) => r.bm.flush_all(tx.to_i32())?
+    }
+    true
+}
+
+/// What can be seen of the state, as text.
+fn Real.show(r: Real) -> str needs { std.sys.Fs } fails { simpledb.DbError } {
+    let out = "${r.bm.available()} free"
+    for i in 0..BUFFERS {
+        match r.bm.block(i) {
+            .Some(blk) => out.push(", ${blk.number() + 1}=${r.bm.get_int(i, 0)?}")
+            .None => out.push(", 0=0")
+        }
+    }
+    let p = simpledb.file.Page.new(BLOCK_SIZE)
+    for b in 1..BLOCKS + 1 {
+        r.fm.read(block(b.to_u8()), mut p)?
+        out.push("; ${p.get_int(0)?}")
+    }
+    r.fm.read(simpledb.file.BlockId.new(LOG, 0), mut p)?
+    // Each record takes 8 bytes, and the block starts with the position of the last one.
+    out.push("; log ${(BLOCK_SIZE - p.get_int(0)?) / 8}")
+    out
+}
+
+fn State.show(s: State) -> str {
+    let out = "${s.available} free"
+    for b in s.buffers { out.push(", ${b.blk}=${b.val}") }
+    for v in s.disk { out.push("; $v") }
+    out.push("; log ${s.durable}")
+    out
+}
+
+/// Takes a new manager along `path`, and then lets it do `last`. Returns whether that was possible and
+/// what the manager shows afterwards.
+fn replay(path: Vec<Act>, last: Option<Act>) -> (bool, str) needs { std.sim.Disk, std.sys.Fs, std.sys.Clock } fails { simpledb.DbError, std.sys.IoError } {
+    let _ = std.sim.Disk.run(.Reset)?
+    let r = Real.open("db")?
+    defer Real.close(move r)
+    let possible = true
+    for a in path { possible = possible && r.apply(a)? }
+    if last is .Some(a) { possible = possible && r.apply(a)? }
+    (possible, r.show()?)
+}
+
+/// Takes the real manager through every transition of the model. Returns how many there were and how
+/// many times it had to refuse a pin, or `None` at the first difference.
+fn compare(model: Model) -> Option<(u64, u64)> needs { std.sim.Disk, std.sys.Fs, std.sys.Clock } fails { simpledb.DbError, std.sys.IoError } {
+    let space = walk(model.changes, model.bug).space
+    let transitions: u64 = 0
+    let refusals: u64 = 0
+    for i in 0..space.states_len() {
+        let state = space.get_cloned(i) ?? continue
+        let path = space.trace(std.arena.Ordinal.of(i))
+        for a in all_actions() {
+            if beyond_limits(state, a) { continue }
+            if step(model, state, a) is .Some(next) {
+                let (possible, shown) = replay(path, .Some(a))?
+                if !possible || shown != next.show() { return .None }
+                transitions += 1
+            } else if a is .Pin(_) {
+                // All buffers are pinned.
+                let (possible, shown) = replay(path, .Some(a))?
+                if possible || shown != state.show() { return .None }
+                refusals += 1
+            }
+        }
+    }
+    .Some((transitions, refusals))
+}
+
+test "the real buffer manager does what the model says, in every state and for every action" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test } {
+        // Whenever somebody looks at the clock, 20 seconds have passed, so a wait is over at once.
+        std.sys.Clock.Test.set_step(std.time.seconds(20))
+        let .Some((transitions, refusals)) = compare(Model { changes: 2, bug: .No })? else { assert false; return }
+        assert transitions > 30000 && refusals > 2000
+        // The comparison can fail: a wrong model does not match.
+        assert compare(Model { changes: 2, bug: .LogNotFlushed })? is .None
+        assert compare(Model { changes: 2, bug: .CountsEveryUnpin })? is .None
+    }
+}

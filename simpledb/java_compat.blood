@@ -61,7 +61,7 @@ pub fn div(a: i32, b: i32) -> i32 fails { simpledb.DbError } {
 /// Splitting a bucket keeps the insertion order inside it.
 pub fn hash_map_order(keys: [str]) -> Vec<str> {
     let buckets: u32 = 16
-    while keys.len() > (buckets - buckets / 4).to_u64() { buckets *= 2 }
+    while buckets < MAX_BUCKETS && keys.len() > (buckets - buckets / 4).to_u64() { buckets *= 2 }
     let out: Vec<str> = Vec.with_capacity(keys.len())
     for b in 0..buckets {
         for k in keys {
@@ -71,6 +71,9 @@ pub fn hash_map_order(keys: [str]) -> Vec<str> {
     }
     out
 }
+
+/// `HashMap.MAXIMUM_CAPACITY`
+priv const MAX_BUCKETS: u32 = 1073741824
 
 /// `(int) Math.round(Math.random() * n)`, a random number from 0 to n. The two ends come up half as
 /// often as the numbers between them.

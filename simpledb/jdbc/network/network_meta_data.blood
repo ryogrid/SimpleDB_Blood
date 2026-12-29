@@ -23,21 +23,21 @@ pub fn NetworkMetaData.from_message(mut m: Message) -> NetworkMetaData fails { s
 pub fn NetworkMetaData.get_column_count(md: NetworkMetaData) -> i32 { md.columns.len().to_i32() }
 
 pub fn NetworkMetaData.get_column_name(md: NetworkMetaData, column: i32) -> str fails { simpledb.DbError } {
-    md.columns[index(md, column)?].name.clone()
+    column_at(md, column)?.name.clone()
 }
 
 pub fn NetworkMetaData.get_column_type(md: NetworkMetaData, column: i32) -> i32 fails { simpledb.DbError } {
-    md.columns[index(md, column)?].column_type
+    column_at(md, column)?.column_type
 }
 
 pub fn NetworkMetaData.get_column_display_size(md: NetworkMetaData, column: i32) -> i32 fails { simpledb.DbError } {
-    md.columns[index(md, column)?].display_size
+    column_at(md, column)?.display_size
 }
 
-priv fn index(md: NetworkMetaData, column: i32) -> u64 fails { simpledb.DbError } {
-    let count = md.get_column_count()
-    if column < 1 || column > count {
-        fail .Runtime("java.lang.IndexOutOfBoundsException: Index ${std.i32.wrapping_sub(column, 1)} out of bounds for length $count")
+priv fn column_at(md: NetworkMetaData, column: i32) -> view Column fails { simpledb.DbError } {
+    if column >= 1 {
+        let i = (column - 1).to_u64()
+        if i < md.columns.len() { return md.columns[i] }
     }
-    (column - 1).to_u64()
+    fail .Runtime("java.lang.IndexOutOfBoundsException: Index ${std.i32.wrapping_sub(column, 1)} out of bounds for length ${md.columns.len()}")
 }

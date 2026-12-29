@@ -5,7 +5,9 @@ namespace simpledb.multibuffer
 pub struct BufferNeeds {}
 
 /// The highest root of the size (in blocks) that is not more than the number of available buffers.
-pub fn BufferNeeds.best_root(available: i32, size: i32) -> i32 {
+pub fn BufferNeeds.best_root(available: i32, size: i32) -> i32
+    requires available >= 0
+{
     let avail = available - 2 // reserve a couple
     if avail <= 1 { return 1 }
     let k = std.i32.MAX
@@ -19,7 +21,9 @@ pub fn BufferNeeds.best_root(available: i32, size: i32) -> i32 {
 
 /// The highest factor of the size (in blocks) that is not more than the number of available
 /// buffers.
-pub fn BufferNeeds.best_factor(available: i32, size: i32) -> i32 {
+pub fn BufferNeeds.best_factor(available: i32, size: i32) -> i32
+    requires available >= 0
+{
     let avail = available - 2 // reserve a couple
     if avail <= 1 { return 1 }
     let k = size

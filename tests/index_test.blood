@@ -1,0 +1,195 @@
+/// The real indexes against a simple model, a list for each key, for every short sequence of operations.
+namespace tests.index
+
+/// One operation. Every record gets a RID of its own, so the two can be told apart.
+@derive(Copy)
+enum Op { Insert(u8), DeleteOldest(u8), DeleteNewest(u8) }
+
+/// The size of the blocks. They hold very few records, so a few operations are enough for leaves and
+/// directory blocks that split, for a tree with several levels, and for overflow blocks.
+@derive(Copy)
+struct Setting { kind: simpledb.index.IndexKind, block_size: i32 }
+
+fn layout() -> simpledb.record.Layout fails { simpledb.DbError } {
+    let sch = simpledb.record.Schema.new()
+    sch.add_int_field("block")
+    sch.add_int_field("id")
+    sch.add_int_field("dataval")
+    simpledb.record.Layout.new(sch)?
+}
+
+fn open(kind: simpledb.index.IndexKind, mut tx: simpledb.tx.Transaction) -> simpledb.index.Index needs { simpledb.System } fails { simpledb.DbError } {
+    match kind {
+        .BTree => .BTree(Box.new(simpledb.index.btree.BTreeIndex.new(mut tx, "ix", layout()?)?))
+        .Hash => .Hash(Box.new(simpledb.index.hash.HashIndex.new("ix", layout()?)))
+    }
+}
+
+/// The ids of the records with this key, sorted.
+fn find(mut idx: simpledb.index.Index, mut tx: simpledb.tx.Transaction, key: u8) -> Vec<i32> needs { simpledb.System } fails { simpledb.DbError } {
+    let ids: Vec<i32> = []
+    idx.before_first(mut tx, .Int(key.to_i32()))?
+    while idx.next(mut tx)? {
+        ids.push(idx.get_data_rid(mut tx)?.slot())
+        // Far more than there can be: the index goes round in a circle.
+        if ids.len() > 50 { break }
+    }
+    ids.sort()
+    ids
+}
+
+/// Does the same with a real index and with a list for each key, and compares them after each operation.
+fn agrees(setting: Setting, ops: Vec<Op>, keys: u8) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new_basic("db", setting.block_size, 80)?
+    defer simpledb.server.SimpleDB.close(move db)
+    let tx = db.new_tx()?
+    defer simpledb.tx.Transaction.abandon(move tx)
+    let idx = open(setting.kind, mut tx)?
+    let lists: Vec<Vec<i32>> = Vec.filled(keys.to_u64(), [])
+    let id: i32 = 0
+    for op in ops {
+        match op {
+            .Insert(k) => {
+                idx.insert(mut tx, .Int(k.to_i32()), simpledb.record.RID.new(0, id))?
+                lists[k].push(id)
+                id += 1
+            }
+            .DeleteOldest(k) | .DeleteNewest(k) => {
+                let n = lists[k].len()
+                if n == 0 { continue }
+                let at = if op is .DeleteOldest(_) { 0 } else { n - 1 }
+                idx.delete(mut tx, .Int(k.to_i32()), simpledb.record.RID.new(0, lists[k][at]))?
+                let _ = try lists[k].remove(at)
+            }
+        }
+        for k in 0..keys { if find(mut idx, mut tx, k)? != lists[k] { return false } }
+    }
+    idx.close(mut tx)?
+    true
+}
+
+/// Counts the sequences for which the index is wrong.
+fn failures(setting: Setting, sequences: Vec<Vec<Op>>, keys: u8) -> u64 needs { std.sys.Stdio, std.sys.Clock } {
+    let wrong: u64 = 0
+    for ops in sequences {
+        // An empty file system for each sequence.
+        provide { std.sys.MemFs } {
+            if !((try agrees(setting, ops, keys)).ok() ?? false) { wrong += 1 }
+        }
+    }
+    wrong
+}
+
+/// All sequences of `length` operations from `choice`.
+fn all_sequences(choice: Vec<Op>, length: u64) -> Vec<Vec<Op>> {
+    let all: Vec<Vec<Op>> = [[]]
+    for _ in 0..length {
+        let longer: Vec<Vec<Op>> = []
+        for ops in all {
+            for op in choice {
+                let next = ops.clone()
+                next.push(op)
+                longer.push(move next)
+            }
+        }
+        all = move longer
+    }
+    all
+}
+
+/// All orders in which `n` different keys can be inserted. Afterwards every other key is deleted.
+fn all_orders(n: u8) -> Vec<Vec<Op>> {
+    let all: Vec<Vec<u8>> = [[]]
+    for k in 0..n {
+        let longer: Vec<Vec<u8>> = []
+        for order in all {
+            for at in 0..order.len() + 1 {
+                let next = order.slice(0, at)
+                next.push(k)
+                for x in order.slice(at, order.len()) { next.push(x) }
+                longer.push(move next)
+            }
+        }
+        all = move longer
+    }
+    let out: Vec<Vec<Op>> = []
+    for order in all {
+        let ops: Vec<Op> = []
+        for k in order { ops.push(.Insert(k)) }
+        for k in order { if k % 2 == 0 { ops.push(.DeleteOldest(k)) } }
+        out.push(move ops)
+    }
+    out
+}
+
+/// The operations with `keys` keys for which the index is wrong, with blocks of two sizes.
+fn check(kind: simpledb.index.IndexKind, sequences: Vec<Vec<Op>>, keys: u8) needs { std.sys.Stdio, std.sys.Clock, std.test.Asserts } {
+    for block_size in [56i32, 72] {
+        assert failures(Setting { kind, block_size }, sequences, keys) == 0
+    }
+}
+
+/// Leaves with several keys.
+fn mixed(length: u64) -> Vec<Vec<Op>> {
+    all_sequences([.Insert(0), .Insert(1), .Insert(2), .DeleteOldest(1), .DeleteOldest(2)], length)
+}
+
+/// A key with several overflow blocks.
+fn few_keys(length: u64) -> Vec<Vec<Op>> {
+    all_sequences([.Insert(0), .Insert(1), .DeleteOldest(0), .DeleteNewest(0)], length)
+}
+
+test "a B-tree index with several keys is right after every sequence of 6 operations" {
+    provide { std.sys.Clock.Fixed, std.sys.Stdio.Null } { check(.BTree, mixed(6), 3) }
+}
+
+test "a B-tree index with overflow blocks is right after every sequence of 7 operations" {
+    provide { std.sys.Clock.Fixed, std.sys.Stdio.Null } { check(.BTree, few_keys(7), 2) }
+}
+
+test "a B-tree index with several levels is right for every order of 7 keys" {
+    provide { std.sys.Clock.Fixed, std.sys.Stdio.Null } { check(.BTree, all_orders(7), 7) }
+}
+
+test "a hash index is right after every sequence of 5 operations" {
+    provide { std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        check(.Hash, mixed(5), 3)
+        check(.Hash, few_keys(5), 2)
+    }
+}
+
+test "a B-tree index can be used after the transaction that created its files has rolled back" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        // New blocks stay pinned until the transaction ends, so this takes many buffers.
+        let db = simpledb.server.SimpleDB.new_basic("db", 56, 600)?
+        defer simpledb.server.SimpleDB.close(move db)
+        for round in 0..2 {
+            let tx = db.new_tx()?
+            defer simpledb.tx.Transaction.close(move tx)
+            let idx = open(.BTree, mut tx)?
+            for k in 0i32..40 { idx.insert(mut tx, .Int((k * 7) % 40), simpledb.record.RID.new(0, k))? }
+            for k in 0i32..40 { assert find(mut idx, mut tx, ((k * 7) % 40).to_u8())? == [k] }
+            idx.close(mut tx)?
+            if round == 0 { tx.rollback()? } else { tx.commit()? }
+        }
+    }
+}
+
+test "opening a B-tree index keeps the records of a leaf that was never formatted" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        let db = simpledb.server.SimpleDB.new_basic("db", 400, 8)?
+        defer simpledb.server.SimpleDB.close(move db)
+        let tx = db.new_tx()?
+        defer simpledb.tx.Transaction.close(move tx)
+        // What Java leaves behind: a crash while the index is created, and then an insert.
+        let blk = tx.append("ixleaf")?
+        let _ = tx.append("ixdir")?
+        let leaf = simpledb.index.btree.BTreeLeaf.new(mut tx, blk, layout()?, .Int(5))?
+        let _ = leaf.insert(mut tx, simpledb.record.RID.new(3, 4))?
+        leaf.close(mut tx)?
+        let idx = open(.BTree, mut tx)?
+        assert find(mut idx, mut tx, 5)? == [4] && find(mut idx, mut tx, 6)? == []
+        idx.close(mut tx)?
+        tx.commit()?
+    }
+}

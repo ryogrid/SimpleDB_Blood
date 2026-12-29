@@ -65,6 +65,28 @@ priv fn do_rollback(mut tx: simpledb.tx.Transaction) needs { std.sys.Fs, std.sys
     }
 }
 
+/// What recovery does with a log record.
+@derive(Copy, Eq)
+pub enum RecoveryStep {
+    /// Everything before a quiescent checkpoint is on disk.
+    Stop
+    /// The transaction ended, so its earlier records are not undone.
+    Finish
+    Undo
+    Skip
+}
+
+/// The rule of undo-only recovery, for a log that is read from its end. `finished` says whether the
+/// record's transaction is known to have ended. The model in `tests/model/recovery_model.blood` calls
+/// this function too.
+pub fn recovery_step(op: RecordType, finished: bool) -> RecoveryStep {
+    match op {
+        CHECKPOINT => .Stop
+        COMMIT | ROLLBACK => .Finish
+        START | SETINT | SETSTRING => if finished { .Skip } else { .Undo }
+    }
+}
+
 /// Goes back through the log and undoes every record of an unfinished transaction, up to a
 /// quiescent checkpoint or the start of the log.
 priv fn do_recover(mut tx: simpledb.tx.Transaction) needs { std.sys.Fs, std.sys.Clock } fails { simpledb.DbError } {
@@ -72,12 +94,11 @@ priv fn do_recover(mut tx: simpledb.tx.Transaction) needs { std.sys.Fs, std.sys.
     let iter = tx.log_mgr().iterator()?
     while tx.log_mgr().has_next(iter) {
         let rec = LogRecord.create_log_record(tx.log_mgr().next(mut iter)?)?
-        let op = rec.op()
-        if op == CHECKPOINT { return }
-        if op == COMMIT || op == ROLLBACK {
-            finished_txs.push(rec.tx_number())
-        } else if !finished_txs.contains(rec.tx_number()) {
-            rec.undo(mut tx)?
+        match recovery_step(rec.op(), finished_txs.contains(rec.tx_number())) {
+            .Stop => return
+            .Finish => finished_txs.push(rec.tx_number())
+            .Undo => rec.undo(mut tx)?
+            .Skip => ()
         }
     }
 }

@@ -10,7 +10,7 @@ pub fn RollbackRecord.from_page(p: simpledb.file.Page) -> RollbackRecord fails {
     RollbackRecord { txnum: p.get_int(simpledb.file.INT_BYTES)? }
 }
 
-pub fn RollbackRecord.op(_r: RollbackRecord) -> i32 { ROLLBACK }
+pub fn RollbackRecord.op(_r: RollbackRecord) -> RecordType { ROLLBACK }
 
 pub fn RollbackRecord.tx_number(r: RollbackRecord) -> i32 { r.txnum }
 
@@ -22,7 +22,7 @@ pub fn RollbackRecord.to_text(r: RollbackRecord) -> str { "<ROLLBACK ${r.txnum}>
 /// Appends the record to the log: the operator, then the transaction number. Returns its LSN.
 pub fn RollbackRecord.write_to_log(lm: simpledb.log.LogMgr, txnum: i32) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
     let p = simpledb.file.Page.new(2 * simpledb.file.INT_BYTES)
-    p.set_int(0, ROLLBACK)?
+    p.set_int(0, ROLLBACK.to_i32())?
     p.set_int(simpledb.file.INT_BYTES, txnum)?
     lm.append(p.into_bytes())?
 }

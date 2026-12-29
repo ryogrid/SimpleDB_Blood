@@ -9,19 +9,15 @@ pub struct SetStringRecord {
 }
 
 pub fn SetStringRecord.from_page(p: simpledb.file.Page) -> SetStringRecord fails { simpledb.DbError } {
-    let tpos = simpledb.file.INT_BYTES
-    let txnum = p.get_int(tpos)?
-    let fpos = tpos + simpledb.file.INT_BYTES
-    let filename = p.get_string(fpos)?
-    let bpos = fpos + simpledb.file.Page.max_length(simpledb.java.length(filename))
-    let blk = simpledb.file.BlockId.new(filename, p.get_int(bpos)?)
-    let opos = bpos + simpledb.file.INT_BYTES
-    let offset = p.get_int(opos)?
-    let vpos = opos + simpledb.file.INT_BYTES
-    SetStringRecord { txnum, blk, offset, val: p.get_string(vpos)? }
+    let txnum = p.get_int(simpledb.file.INT_BYTES)?
+    let filename = p.get_string(2 * simpledb.file.INT_BYTES)?
+    let at = SetRecordFields.new(simpledb.java.length(filename))
+    let blk = simpledb.file.BlockId.new(filename, p.get_int(at.bpos)?)
+    let offset = p.get_int(at.opos)?
+    SetStringRecord { txnum, blk, offset, val: p.get_string(at.vpos)? }
 }
 
-pub fn SetStringRecord.op(_r: SetStringRecord) -> i32 { SETSTRING }
+pub fn SetStringRecord.op(_r: SetStringRecord) -> RecordType { SETSTRING }
 
 pub fn SetStringRecord.tx_number(r: SetStringRecord) -> i32 { r.txnum }
 
@@ -39,17 +35,13 @@ pub fn SetStringRecord.undo(r: SetStringRecord, mut tx: simpledb.tx.Transaction)
 /// Appends a record to the log: the operator, the transaction number, the block, the offset in the
 /// block, and the value at that offset. Returns its LSN.
 pub fn SetStringRecord.write_to_log(lm: simpledb.log.LogMgr, txnum: i32, blk: simpledb.file.BlockId, offset: i32, val: str) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
-    let tpos = simpledb.file.INT_BYTES
-    let fpos = tpos + simpledb.file.INT_BYTES
-    let bpos = fpos + simpledb.file.Page.max_length(simpledb.java.length(blk.file_name()))
-    let opos = bpos + simpledb.file.INT_BYTES
-    let vpos = opos + simpledb.file.INT_BYTES
-    let p = simpledb.file.Page.new(vpos + simpledb.file.Page.max_length(simpledb.java.length(val)))
-    p.set_int(0, SETSTRING)?
-    p.set_int(tpos, txnum)?
-    p.set_string(fpos, blk.file_name())?
-    p.set_int(bpos, blk.number())?
-    p.set_int(opos, offset)?
-    p.set_string(vpos, val)?
+    let at = SetRecordFields.new(simpledb.java.length(blk.file_name()))
+    let p = simpledb.file.Page.new(at.vpos + simpledb.file.Page.max_length(simpledb.java.length(val)))
+    p.set_int(0, SETSTRING.to_i32())?
+    p.set_int(at.tpos, txnum)?
+    p.set_string(at.fpos, blk.file_name())?
+    p.set_int(at.bpos, blk.number())?
+    p.set_int(at.opos, offset)?
+    p.set_string(at.vpos, val)?
     lm.append(p.into_bytes())?
 }

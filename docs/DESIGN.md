@@ -99,7 +99,7 @@ Java SimpleDB is a graph of shared mutable objects. We sort its references into 
 ```blood
 pub linear struct FileMgr {
     priv db_directory: str
-    priv blocksize: i32
+    priv blocksize: BlockSize
     priv is_new: bool
     priv open_files: Shared<Mutex<Vec<OpenFile>>>
 }
@@ -254,11 +254,26 @@ The rule: where Java returns a result, the port returns the same one, even if it
 | Recovery can recreate `tempN.tbl` files that a later sort then reuses with their old rows | `TempTable` skips a name whose file is not empty |
 | `LogMgr.flush`, `FileMgr.length` and the position of a shared page buffer are used by several threads without synchronization | Covered by the mutexes |
 | Assigning an integer to a string field writes a log record and then throws a `NullPointerException` | Fails before the log record, with the same exception name |
+| Faults in crash recovery and in the B-tree that the checks of section 15 found | Corrected, see section 9.3 |
 | Lock and buffer waits, rollback without free buffers, stale result sets, vanished network clients, self-referential views, two opens of one directory | Sections 4.4, 4.5, 4.8, 5, 6 and 7 |
 
 The original selects planners and the index type by commented-out lines. The port has an `Options` value for `SimpleDB.with_options` with the same defaults (`Basic` planners, hash index), so the heuristic planner, the index planner and the B-tree can be used and tested without editing source. The three-argument constructor `SimpleDB(dirname, blocksize, buffsize)` creates no metadata manager or planner; it becomes `SimpleDB.new_basic`, and asking for them fails.
 
-A cost estimate or a page access is never bounds-checked more strictly than in Java. `BTreeDir.findChildBlock`, for example, legitimately reads one slot past the last record.
+A cost estimate or a page access is never bounds-checked more strictly than in Java.
+
+### 9.3 Faults of the original that verification found
+
+The port had inherited all of these. Each was reproduced with the original Java classes, then corrected in the port, and each has a test that fails without the correction. The format of the files is unchanged.
+
+| Fault in Java | Correction |
+|---|---|
+| `LogMgr`: a crash after a block was added to the log and before its boundary was written. The next start reads an empty record and fails with an `IndexOutOfBoundsException`, so the database cannot be opened | A last block that is all zeros is started when the log is opened |
+| `LogMgr.append`: a record that needs the whole block overwrites its own length with the boundary, and the database cannot be opened after a crash. A larger one fails, but only after adding a block, and two such failures in one transaction make the rollback fail and the database impossible to open. Plain SQL is enough: in a table `t`, an `update` of a `varchar` value with 367 or more characters | A record that does not fit in an empty block fails before anything changes. The limit is exact, so a record whose length happens to survive the overlap, one with 392 bytes for example, also fails |
+| `SimpleDB`: a crash during the very first start. The directory exists, so the next start expects a catalog that is not there, and fails for ever | The catalog is created again if recovery has left none |
+| `BTreeIndex`: the transaction that created the index files did not commit. The files stay, but their first blocks may never have been formatted, and a search then never ends | Opening an index whose root has no entry formats the root and an empty first leaf. A leaf with records keeps them |
+| `BTreeDir.findChildBlock`: compares the key with the slot after the last record, which holds the remains of older ones. The search can go to the wrong child, or in a circle. Seen with very small blocks only | The slot is compared only if it holds a record |
+| `BTreeLeaf.tryOverflow`: an overflow block without records returns a record that was deleted | An empty overflow block is skipped |
+| `BTreeLeaf.delete`: when the leaf's last record of a key with overflow blocks is deleted, those blocks no longer belong to the leaf's first key, and all their records are lost for the index. 40 equal keys and some deletions are enough with the default block size | One record moves from the overflow blocks into the leaf |
 
 ## 10. Testing
 
@@ -268,6 +283,7 @@ A cost estimate or a page access is never bounds-checked more strictly than in J
 4. **File compatibility.** A database created by Java, read and changed by Blood, then read by Java again, and the reverse. After the same workload the table files are compared byte by byte.
 5. **Planner and operator tests** with the heuristic and index planners, B-tree, sort, group-by and multibuffer product, checked against the Java classes. Merge join is checked against a nested-loop join, because the Java class cannot run.
 6. **Concurrency**: `ConcurrencyTest`, lock and buffer time-outs, several network clients at once, and recovery after `kill -9`.
+7. **Model checking, crash tests and exhaustive index tests**, see section 15.
 
 ## 11. Risks
 
@@ -310,3 +326,71 @@ What the implementation changed in this document, and what the tests found.
 - `tools/compare_java.sh` runs 42 programs and SQL scripts in both versions. The outputs are the same, and so are all files of the 15 databases that hold no random data. The one difference it found is the log record in section 9.2.
 - `tools/java/Operators.java` is new code against the original classes. It runs the planners, the B-tree and the operators that no program of the original uses.
 - A name longer than 16 characters damages Java's catalog for good, because it overwrites the next field and the log cannot restore that. The port keeps this, byte for byte.
+
+## 14. Refinement types and contracts
+
+Blood checks every array access, every integer operation that could overflow, and every division, unless the compiler can prove that the check is not needed. Refinement types (`type T = u32 where ...`) and contracts (`requires`, `ensures`) state what the code already relies on, so that the compiler can prove more.
+
+What we learned about Blood 0.0.26, because it decides which of the two to use:
+
+- **Contracts reach the prover.** In the body of a function, its `requires` counts as a fact, and one test on entry replaces several inside. A caller does not learn from an `ensures`.
+- **Refinement types do not.** The predicate is tested where a value gets the type, or is proved there for constants and guarded values, but it does not remove any later bounds or overflow check. They still pay off in two ways: a `match` on such a value needs no branch for impossible cases, and a function that takes the type need not look again.
+- A broken contract stops the whole process. So a contract may state only what the program itself guarantees. Everything that comes from SQL text, the network or a file is tested first, and fails with the exception that Java throws.
+
+| Where | What is stated |
+|---|---|
+| `file` | `BlockSize` is at least 1. `load_int` requires four bytes at its position, and turns four bounds checks into one test |
+| `buffer` | `unpin` requires a pin. The functions that change the pool require a valid buffer index |
+| `tx.concurrency` | `LockValue` is -1 or more. `with_shared`, `with_exclusive` and `without_one` are the rules of the lock table, with their preconditions |
+| `tx.recovery` | `RecordType` is at most 5, so `match` covers every log record. `recovery_step` is the decision that recovery takes for a record |
+| `record` | `slot_count` promises the number of slots that fit in a block. A page computes it once |
+| `multibuffer` | `chunk_end` stays within the file. The buffer estimates always return at least one buffer |
+| `parse` | The scanning functions require that they start inside the text |
+| `jdbc.network` | `FrameLength` limits a message to one megabyte |
+
+The effect, before and after. The first two rows come from the compiler, the others are counts of executed instructions (`valgrind --tool=callgrind`), which do not vary between runs as times do.
+
+| | Before | After |
+|---|---|---|
+| Checks in the engine that are proved away / that remain (`blood profile SYMBOL --prove`) | 130 / 78 | 177 / 39 |
+| Calls that stop the process, in the machine code of `tools.operators` | 246 | 216 |
+| Tokenizing one query | 17,651 | 12,993 |
+| Storing 100 integers in a page | 486 | 98 |
+| Reading 100 integers from a page | 1,856 | 1,856 |
+| Storing a string in a page | 666 | 288 |
+| Reading a string from a page | 4,642 | 256 |
+| Encoding one network message | 699 | 660 |
+| All of `tools.operators` | 1,816 million | 1,732 million |
+
+Not all of this is due to contracts. Reading and storing strings became faster mainly because ASCII text is now copied in one piece. Reading integers did not change, since LLVM had already removed those checks. Over a whole workload the gain is about 5 %, because most of the time goes into cloning values, locking and file access. Most checks that remain are counters that are incremented under a mutex, where a proof would need a limit that Java does not have either.
+
+## 15. Model checking and exhaustive tests
+
+`tests/model/` uses `verify`, the model checker of the Blood project. It visits every reachable state of a small model, so within the limits given here a passed test is a proof and not a sample.
+
+| Model | Proved | Limits | States |
+|---|---|---|---|
+| `lock_model` | A lock's value always says who holds it. Every history is conflict serializable and strict. A wait without a deadlock always ends by itself. With time-outs every transaction ends | 2 transactions with 3 accesses, 3 transactions with 2, on 2 blocks | 296,327 and 953,312 |
+| `wait_model` | No wake-up is lost: a writer and its readers all get the lock without a time-out | 1 writer, up to 3 readers | 334 |
+| `buffer_model` | No block is in two buffers. The count of free buffers is right. A pinned buffer keeps its block. No change is lost. The log record is on disk before the page (write-ahead logging) | 2 buffers, 3 blocks, 2 transactions, 4 changes | 103,600 |
+| `recovery_model` | After a crash at any moment, also during recovery, every block has the value of the last committed transaction. A commit is reported only when it is on disk. Rollback restores the old values | 2 transactions, 2 blocks; 2 writes each with 1 crash, 1 write each with 2 crashes | 413,724 and 67,367 |
+
+A model can be wrong, or prove something empty. Three things guard against that:
+
+- **The models call the real code** for the decisions that matter: `LockValue.with_shared`, `with_exclusive`, `without_one`, and `recovery_step`.
+- **Planted faults.** Each model has variants with a deliberate mistake, 24 in all, such as writing a page before its log record or releasing locks early. The checker has to find every one. One of the variants is Java's `LockTable.unlock`, which wakes waiting threads only when the last lock on a block goes: a transaction that waits to upgrade its own shared lock then sleeps until its time-out.
+- **Comparison with the implementation.** The real `LockTable` is taken through every state of its model (121 states, 660 refused requests), and the real `BufferMgr` and `LogMgr` through every transition of theirs (30,683, and 2,376 refusals). Both have to do the same.
+
+Two more tests look at the real engine instead of a model:
+
+- `tests/crash_test.blood` runs on Blood's simulated disk. It stops the engine at every single write and sync of a workload, as a killed process and as a power loss, opens the database again and compares: 432 single crashes and 3,080 with a second crash during recovery, both at the level of transactions, then SQL statements with a hash index (144 points), with a B-tree index (143), with a B-tree whose leaves split and overflow (349), and the first start of a database (117).
+- `tests/index_test.blood` compares both kinds of index with plain lists, for every sequence of up to 7 operations, with blocks that hold only a few records.
+
+What they do not show:
+
+- SimpleDB relies on a disk that writes a block completely or not at all. A test keeps this visible: with torn blocks, recovery goes wrong.
+- SimpleDB, in Java and here, never syncs the directory. After a power loss, a file that was just created can be missing.
+- If the disk fails during a rollback, the locks are released without a rollback record, as in Java. The model assumes that a rollback succeeds.
+- The models are small. Faults that need more transactions, blocks or steps than the table says are out of their reach.
+
+An independent review of the contracts, models and corrections had 11 findings. Two were faults in the corrections themselves: the first version of the log correction could hide a damaged record, and the first version of the B-tree correction could drop records from a leaf. Both have a test now.

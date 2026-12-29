@@ -6,7 +6,7 @@ pub struct CheckpointRecord {}
 
 pub fn CheckpointRecord.new() -> CheckpointRecord { CheckpointRecord {} }
 
-pub fn CheckpointRecord.op(_r: CheckpointRecord) -> i32 { CHECKPOINT }
+pub fn CheckpointRecord.op(_r: CheckpointRecord) -> RecordType { CHECKPOINT }
 
 /// A checkpoint belongs to no transaction, so this is a dummy value.
 pub fn CheckpointRecord.tx_number(_r: CheckpointRecord) -> i32 { -1 }
@@ -19,6 +19,6 @@ pub fn CheckpointRecord.to_text(_r: CheckpointRecord) -> str { "<CHECKPOINT>" }
 /// Appends the record, which holds just the operator, to the log. Returns its LSN.
 pub fn CheckpointRecord.write_to_log(lm: simpledb.log.LogMgr) -> i32 needs { std.sys.Fs } fails { simpledb.DbError } {
     let p = simpledb.file.Page.new(simpledb.file.INT_BYTES)
-    p.set_int(0, CHECKPOINT)?
+    p.set_int(0, CHECKPOINT.to_i32())?
     lm.append(p.into_bytes())?
 }

@@ -35,6 +35,38 @@ test "a crash undoes the unfinished transaction and keeps the committed ones" {
     }
 }
 
+/// The undo record of an update has 29 bytes more than the old string. 363 characters are the most that fit
+/// in a log block of 400 bytes with its boundary and the record's length. With 367 the record would lie on
+/// the boundary, with 370 it would begin before the block.
+fn update_long_strings() needs { simpledb.System, std.test.Asserts } fails { simpledb.DbError } {
+    let db = simpledb.server.SimpleDB.new("db")?
+    defer simpledb.server.SimpleDB.close(move db)
+    let _ = tests.support.update_all(db, [
+        "create table t (id int, s varchar(371))"
+        "insert into t (id, s) values (1, '${std.text.repeat("a", 363)}')"
+        "insert into t (id, s) values (2, '${std.text.repeat("b", 367)}')"
+        "insert into t (id, s) values (3, '${std.text.repeat("c", 370)}')"
+        "update t set s = 'x' where id = 1"
+    ])?
+    let size = db.file_mgr().length("simpledb.log")?
+    for _ in 0..3 {
+        assert tests.support.failure(db, "update t set s = 'x' where id = 2").contains("does not fit")
+        assert tests.support.failure(db, "update t set s = 'x' where id = 3").contains("newPosition < 0")
+    }
+    assert db.file_mgr().length("simpledb.log")? <= size + 1
+}
+
+test "a log record that does not fit in a block fails and leaves the log as it was" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Stdio.Null } {
+        update_long_strings()?
+        let db = simpledb.server.SimpleDB.new("db")?
+        defer simpledb.server.SimpleDB.close(move db)
+        let lengths: Vec<u64> = []
+        for row in tests.support.query(db, "select s from t")? { lengths.push(row.len()) }
+        assert lengths == [1, 367, 370]
+    }
+}
+
 test "a transaction that is dropped half-way rolls back" {
     provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Clock.Live } {
         let db = simpledb.server.SimpleDB.new("testdb")?

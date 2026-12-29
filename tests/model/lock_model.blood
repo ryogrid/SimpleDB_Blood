@@ -1,0 +1,465 @@
+/// Model checking of concurrency control: `LockTable`, `ConcurrencyMgr`, and the way `Transaction`
+/// uses them.
+///
+/// Every run of two or three transactions with every program of a given length is explored, with every
+/// interleaving. A step of the model is one critical section of the lock table, or one access to a
+/// block. Which lock is granted is not modelled: the model calls the rules of the real lock table,
+/// `LockValue.with_shared`, `with_exclusive` and `without_one`.
+///
+/// What is proved:
+///
+/// - The value of a lock always says what the transactions hold: an exclusive lock excludes every
+///   other lock.
+/// - Every history is conflict serializable, and strict: nobody reads or overwrites a value of a
+///   transaction that has not ended.
+/// - A time-out is only needed for a deadlock: when nobody can go on, transactions wait in a circle.
+/// - With time-outs, every transaction ends.
+///
+/// Limits: two transactions have three accesses each, three have two. An abort undoes the changes in
+/// one step; `recovery_model` looks at that part.
+namespace tests.model.lock
+
+/// The number of blocks. One of them can be taken for the end-of-file marker, whose lock keeps out
+/// phantoms.
+const ITEMS: u64 = 2
+
+/// What one transaction does with one block. A program is a sequence of these.
+@derive(Copy, Eq, Hash)
+enum Op { Nothing, Read0, Read1, Write0, Write1 }
+
+const OPS: [Op; 4] = [.Read0, .Read1, .Write0, .Write1]
+
+fn item(op: Op) -> u64 { if op is .Read1 | .Write1 { 1 } else { 0 } }
+
+fn is_write(op: Op) -> bool { op is .Write0 | .Write1 }
+
+@derive(Copy, Eq, Hash)
+enum Held { No, S, X }
+
+/// `Committing` starts when the commit record is on disk, and `Aborting` when the changes are undone.
+/// What is left then is to give the locks back, one after the other.
+@derive(Copy, Eq, Hash)
+enum Phase { Running, Committing, Aborting, Committed, Aborted }
+
+@derive(Copy, Eq, Hash)
+struct Tx {
+    program: [Op; 3]
+    pc: u8
+    /// What `ConcurrencyMgr.locks` holds.
+    held: [Held; 2]
+    phase: Phase
+}
+
+@derive(Copy, Eq, Hash)
+struct State {
+    txs: [Tx; 3]
+    /// `LockTable.locks`. (A refined type has no `Hash`, so the state keeps its base.)
+    locks: [i32; 2]
+    /// Which transactions have read and written each block, as a bit for each.
+    readers: [u8; 2]
+    writers: [u8; 2]
+    /// Bit `3 * u + t`: an access of `u` comes before a conflicting one of `t`.
+    before: u16
+    /// Somebody used a value of a transaction that had not ended.
+    dirty: bool
+}
+
+@derive(Copy, Eq, Hash)
+enum Act { Step(u8), TimeOut(u8), Idle }
+
+/// Faults to plant. Each one has to be caught, or the properties would say nothing.
+@derive(Copy, Eq)
+enum Bug { No, SharedIgnoresExclusive, ExclusiveIgnoresShared, UnlockForgetsOthers, EarlyRelease, ReadCommitted, RefusesUpgrade, NoTimeOut }
+
+@derive(Copy)
+struct Model {
+    count: u64
+    length: u64
+    bug: Bug
+}
+
+fn ended(p: Phase) -> bool { p is .Committed | .Aborted }
+
+fn bit(t: u64) -> u8 { 1u8 << t.to_u8() }
+
+/// The lock the next access needs next: a shared one, and for a write then an exclusive one. This is
+/// what `ConcurrencyMgr.s_lock` and `x_lock` do.
+fn wanted(tx: Tx) -> Held {
+    let op = tx.program[tx.pc]
+    let held = tx.held[item(op)]
+    if held is .No { .S } else if is_write(op) && !(held is .X) { .X } else { .No }
+}
+
+fn finished_program(m: Model, tx: Tx) -> bool { tx.pc.to_u64() >= m.length }
+
+fn grant(m: Model, val: simpledb.tx.concurrency.LockValue, want: Held) -> Option<simpledb.tx.concurrency.LockValue> {
+    if want is .X {
+        if m.bug is .RefusesUpgrade { return .None }
+        if m.bug is .ExclusiveIgnoresShared { .Some(simpledb.tx.concurrency.LockValue(-1)) } else { val.with_exclusive() }
+    } else if m.bug is .SharedIgnoresExclusive && val < 0 {
+        .Some(simpledb.tx.concurrency.LockValue(1))
+    } else {
+        val.with_shared()
+    }
+}
+
+fn unlock(m: Model, val: i32) -> i32 {
+    if m.bug is .UnlockForgetsOthers || val == 0 { return 0 }
+    let rest: i32 = simpledb.tx.concurrency.LockValue(val).without_one()
+    rest
+}
+
+/// Reads or writes the block. Both locks are there.
+fn access(mut s: State, t: u64, op: Op) {
+    let i = item(op)
+    let me = bit(t)
+    let earlier = if is_write(op) { s.writers[i] | s.readers[i] } else { s.writers[i] }
+    for u in 0..3 {
+        if u != t && (earlier & bit(u)) != 0 { s.before |= 1u16 << (3 * u + t).to_u16() }
+        if u != t && (s.writers[i] & bit(u)) != 0 && s.txs[u].phase is .Running { s.dirty = true }
+    }
+    if is_write(op) { s.writers[i] |= me } else { s.readers[i] |= me }
+}
+
+/// Gives one lock back, or ends the transaction if it holds none. An aborted transaction has undone its
+/// changes before, so its accesses no longer count.
+fn release(m: Model, mut s: State, t: u64) {
+    for i in 0..ITEMS {
+        if !(s.txs[t].held[i] is .No) {
+            s.txs[t].held[i] = .No
+            s.locks[i] = unlock(m, s.locks[i])
+            return
+        }
+    }
+    s.txs[t].phase = if s.txs[t].phase is .Committing { .Committed } else { .Aborted }
+}
+
+fn step(m: Model, s: State, t: u64) -> Option<State> {
+    let n = s
+    let tx = s.txs[t]
+    match tx.phase {
+        .Committed | .Aborted => return .None
+        .Committing | .Aborting => release(m, mut n, t)
+        .Running => {
+            if finished_program(m, tx) {
+                n.txs[t].phase = .Committing
+                return .Some(n)
+            }
+            let op = tx.program[tx.pc]
+            let want = wanted(tx)
+            if want is .No {
+                access(mut n, t, op)
+                n.txs[t].pc += 1
+                // Read committed: only the locks of blocks that were read go back at once.
+                let early = m.bug is .EarlyRelease || (m.bug is .ReadCommitted && tx.held[item(op)] is .S)
+                if early {
+                    n.txs[t].held[item(op)] = .No
+                    n.locks[item(op)] = unlock(m, n.locks[item(op)])
+                }
+            } else {
+                let .Some(val) = grant(m, simpledb.tx.concurrency.LockValue(s.locks[item(op)]), want) else { return .None }
+                let raw: i32 = val
+                n.locks[item(op)] = raw
+                n.txs[t].held[item(op)] = want
+            }
+        }
+    }
+    .Some(n)
+}
+
+/// Whether the transaction waits for a lock.
+fn waits(m: Model, s: State, t: u64) -> bool {
+    s.txs[t].phase is .Running && step(m, s, t) is .None
+}
+
+/// The wait ended with `LockAbort`, and the client rolls back. Undo happens under the locks that the
+/// transaction still has, so it is one step here.
+fn time_out(m: Model, s: State, t: u64) -> Option<State> {
+    if m.bug is .NoTimeOut || !waits(m, s, t) { return .None }
+    let n = s
+    n.txs[t].phase = .Aborting
+    for i in 0..ITEMS {
+        n.readers[i] &= ~bit(t)
+        n.writers[i] &= ~bit(t)
+    }
+    for u in 0..3 {
+        n.before &= ~(1u16 << (3 * u + t).to_u16())
+        n.before &= ~(1u16 << (3 * t + u).to_u16())
+    }
+    .Some(n)
+}
+
+fn all_ended(m: Model, s: State) -> bool {
+    for t in 0..m.count { if !ended(s.txs[t].phase) { return false } }
+    true
+}
+
+/// Whether a relation between three transactions, given as 9 bits, has a circle.
+fn circular(edges: u16) -> bool {
+    let reach = edges
+    for k in 0..3 {
+        for a in 0..3 {
+            for b in 0..3 {
+                if has(reach, a, k) && has(reach, k, b) { reach |= 1u16 << (3 * a + b).to_u16() }
+            }
+        }
+    }
+    has(reach, 0, 0) || has(reach, 1, 1) || has(reach, 2, 2)
+}
+
+fn has(edges: u16, a: u64, b: u64) -> bool { (edges & (1u16 << (3 * a + b).to_u16())) != 0 }
+
+/// Bit `3 * t + u`: `t` waits for a lock that `u` holds.
+fn waits_for(m: Model, s: State) -> u16 {
+    let edges: u16 = 0
+    for t in 0..m.count {
+        if waits(m, s, t) {
+            let i = item(s.txs[t].program[s.txs[t].pc])
+            for u in 0..m.count {
+                if u != t && !(s.txs[u].held[i] is .No) { edges |= 1u16 << (3 * t + u).to_u16() }
+            }
+        }
+    }
+    edges
+}
+
+fn locks_match(m: Model, s: State) -> bool {
+    for i in 0..ITEMS {
+        let shared: i32 = 0
+        let exclusive: i32 = 0
+        for t in 0..m.count {
+            if s.txs[t].held[i] is .S { shared += 1 }
+            if s.txs[t].held[i] is .X { exclusive += 1 }
+        }
+        let expected = if exclusive > 0 { -1 } else { shared }
+        if exclusive > 1 || (exclusive == 1 && shared > 0) || s.locks[i] != expected { return false }
+    }
+    true
+}
+
+fn number(p: [Op; 3]) -> u64 { (p[0].index() * 5 + p[1].index()) * 5 + p[2].index() }
+
+fn Op.index(op: Op) -> u64 {
+    match op { .Nothing => 0, .Read0 => 1, .Read1 => 2, .Write0 => 3, .Write1 => 4 }
+}
+
+fn programs(length: u64) -> Vec<[Op; 3]> {
+    let all: Vec<[Op; 3]> = []
+    for a in OPS {
+        for b in OPS {
+            if length == 2 { all.push([a, b, .Nothing]) } else { for c in OPS { all.push([a, b, c]) } }
+        }
+    }
+    all
+}
+
+fn new_tx(program: [Op; 3], phase: Phase) -> Tx { Tx { program, pc: 0, held: [.No, .No], phase } }
+
+fn broken(op: str, what: str) -> verify.FailureId { verify.FailureId.invariant(op, .Custom(what.clone())) }
+
+impl verify.Model<State, Act> for Model {
+    /// Every combination of programs. The transactions are alike, so their order does not matter.
+    fn init(m: Self, mut out: Vec<State>) {
+        let all = programs(m.length)
+        let nothing = new_tx([.Nothing, .Nothing, .Nothing], .Committed)
+        for a in 0..all.len() {
+            for b in a..all.len() {
+                for c in b..(if m.count == 3 { all.len() } else { b + 1 }) {
+                    let third = if m.count == 3 { new_tx(all[c], .Running) } else { nothing }
+                    out.push(State {
+                        txs: [new_tx(all[a], .Running), new_tx(all[b], .Running), third]
+                        locks: [0, 0]
+                        readers: [0, 0]
+                        writers: [0, 0]
+                        before: 0
+                        dirty: false
+                    })
+                }
+            }
+        }
+    }
+
+    fn actions(m: Self, s: State, mut out: Vec<Act>) {
+        for t in 0..m.count {
+            if step(m, s, t) is .Some(_) { out.push(.Step(t.to_u8())) }
+            if time_out(m, s, t) is .Some(_) { out.push(.TimeOut(t.to_u8())) }
+        }
+        if out.len() == 0 && all_ended(m, s) { out.push(.Idle) }
+    }
+
+    fn step(m: Self, s: State, a: Act) -> Option<State> {
+        match a {
+            .Step(t) => step(m, s, t.to_u64())
+            .TimeOut(t) => time_out(m, s, t.to_u64())
+            .Idle => if all_ended(m, s) { .Some(s) } else { .None }
+        }
+    }
+
+    fn check(m: Self, s: State, mut out: Vec<verify.FailureId>) {
+        if !locks_match(m, s) { out.push(broken("lock", "value")) }
+        if circular(s.before) { out.push(broken("history", "not serializable")) }
+        if s.dirty { out.push(broken("history", "not strict")) }
+        let stuck = !all_ended(m, s)
+        for t in 0..m.count { if step(m, s, t) is .Some(_) { stuck = false } }
+        if stuck && !circular(waits_for(m, s)) { out.push(broken("wait", "no deadlock")) }
+    }
+}
+
+@derive(Copy, Eq, Hash)
+enum Goal { AllEnded }
+
+/// Each transaction goes on if it can, and a wait ends.
+@derive(Copy, Eq, Hash)
+enum Law { Go(u8), End(u8) }
+
+impl verify.Temporal<State, Act, Goal, Law> for Model {
+    fn holds(m: Self, _p: Goal, s: State) -> bool { all_ended(m, s) }
+    fn law(_m: Self, a: Act) -> Option<Law> {
+        match a { .Step(t) => .Some(.Go(t)), .TimeOut(t) => .Some(.End(t)), .Idle => .None }
+    }
+    fn law_bit(_m: Self, l: Law) -> u8 { match l { .Go(t) => t, .End(t) => t + 3 } }
+    fn properties(m: Self, mut props: Vec<verify.Property<Goal>>, mut fair: Vec<verify.Fairness<Law>>) {
+        props.push(.Eventually { pred: .AllEnded })
+        for t in 0..m.count {
+            fair.push(.Weak { law: .Go(t.to_u8()) })
+            fair.push(.Weak { law: .End(t.to_u8()) })
+        }
+    }
+}
+
+fn walk(count: u64, length: u64, bug: Bug, name: str) -> verify.Explored<State, Act, verify.Exact<Model, State>> {
+    verify.spec<Model, State, Act>(Model { count, length, bug })
+        .try_explore(.{ name: name.clone(), deadlock: true })
+}
+
+test "two transactions with three accesses each are serializable and strict, and all end" {
+    let found = walk(2, 3, .No, "lock 2x3")
+    found.verdict.assert_proved()
+    verify.spec<Model, State, Act>(Model { count: 2, length: 3, bug: .No }).liveness(found.space, .{ name: "lock 2x3" })
+}
+
+test "three transactions with two accesses each are serializable and strict, and all end" {
+    let found = walk(3, 2, .No, "lock 3x2")
+    found.verdict.assert_proved()
+    verify.spec<Model, State, Act>(Model { count: 3, length: 2, bug: .No }).liveness(found.space, .{ name: "lock 3x2" })
+}
+
+test "planted faults in the locking rules are caught" {
+    verify.assert_all_break([
+        verify.breaks("shared lock ignores exclusive", walk(2, 2, .SharedIgnoresExclusive, "s").verdict, op: .Some("lock"), kind: .Some(.Custom("value")))
+        verify.breaks("exclusive lock ignores shared", walk(2, 2, .ExclusiveIgnoresShared, "x").verdict, op: .Some("lock"), kind: .Some(.Custom("value")))
+        verify.breaks("unlock forgets other holders", walk(2, 2, .UnlockForgetsOthers, "u").verdict, op: .Some("lock"), kind: .Some(.Custom("value")))
+        verify.breaks("locks released before the end", walk(2, 2, .EarlyRelease, "e").verdict, op: .Some("history"), kind: .Some(.Custom("not strict")))
+        verify.breaks("shared locks released after the read", walk(2, 2, .ReadCommitted, "c").verdict, op: .Some("history"), kind: .Some(.Custom("not serializable")))
+        verify.breaks("exclusive lock never granted", walk(2, 2, .RefusesUpgrade, "r").verdict, op: .Some("wait"), kind: .Some(.Custom("no deadlock")))
+        verify.breaks("no time-out", walk(2, 2, .NoTimeOut, "n").verdict, op: .Some("state"), kind: .Some(.Deadlock))
+    ])
+}
+
+// The real lock table
+
+/// What three transactions hold on two blocks, seen from outside.
+@derive(Copy, Eq, Hash)
+struct Holdings { held: [[Held; 2]; 3] }
+
+@derive(Copy, Eq, Hash)
+enum Request {
+    Shared { tx: u8, item: u8 }
+    Exclusive { tx: u8, item: u8 }
+    Release(u8)
+}
+
+@derive(Copy)
+struct TableModel {}
+
+/// What the other transactions hold on the block at most.
+fn others(s: Holdings, tx: u8, i: u8) -> Held {
+    let most: Held = .No
+    for u in 0..3 {
+        if u != tx.to_u64() {
+            match s.held[u][i] { .X => { most = .X }, .S => { if most is .No { most = .S } }, .No => () }
+        }
+    }
+    most
+}
+
+/// The state after a request, and whether the lock was granted.
+fn request(s: Holdings, r: Request) -> (Holdings, bool) {
+    let n = s
+    match r {
+        .Shared { tx, item } => {
+            if !(s.held[tx][item] is .No) { return (s, true) }
+            if others(s, tx, item) is .X { return (s, false) }
+            n.held[tx][item] = .S
+        }
+        .Exclusive { tx, item } => {
+            if s.held[tx][item] is .X { return (s, true) }
+            let there = others(s, tx, item)
+            if there is .X { return (s, false) }
+            // The shared lock on the way to the exclusive one stays, also if the second step fails.
+            n.held[tx][item] = if there is .No { .X } else { .S }
+            return (n, there is .No)
+        }
+        .Release(tx) => { n.held[tx] = [.No, .No] }
+    }
+    (n, true)
+}
+
+fn all_requests() -> Vec<Request> {
+    let all: Vec<Request> = []
+    for tx in [0u8, 1, 2] {
+        all.push(.Release(tx))
+        for item in [0u8, 1] {
+            all.push(.Shared { tx, item })
+            all.push(.Exclusive { tx, item })
+        }
+    }
+    all
+}
+
+impl verify.Model<Holdings, Request> for TableModel {
+    fn init(_m: Self, mut out: Vec<Holdings>) { out.push(Holdings { held: [[.No, .No], [.No, .No], [.No, .No]] }) }
+    fn actions(_m: Self, _s: Holdings, mut out: Vec<Request>) { for r in all_requests() { out.push(r) } }
+    fn step(_m: Self, s: Holdings, r: Request) -> Option<Holdings> {
+        let (n, _) = request(s, r)
+        .Some(n)
+    }
+}
+
+test "the real lock table grants and refuses what the model says, in every state" {
+    let space = verify.spec<TableModel, Holdings, Request>(TableModel {}).explore(.{ name: "lock table" })
+    let refusals: u64 = 0
+    provide { std.sys.Clock.Test } {
+        // Whenever somebody looks at the clock, 20 seconds have passed, so a wait is over at once.
+        std.sys.Clock.Test.set_step(std.time.seconds(20))
+        for i in 0..space.states_len() {
+            let path = space.trace(std.arena.Ordinal.of(i))
+            for last in all_requests() {
+                let table = simpledb.tx.concurrency.LockTable.new()
+                defer simpledb.tx.concurrency.LockTable.close(move table)
+                let txs = [
+                    simpledb.tx.concurrency.ConcurrencyMgr.new()
+                    simpledb.tx.concurrency.ConcurrencyMgr.new()
+                    simpledb.tx.concurrency.ConcurrencyMgr.new()
+                ]
+                let s = Holdings { held: [[.No, .No], [.No, .No], [.No, .No]] }
+                path.push(last)
+                for r in path {
+                    let (n, granted) = request(s, r)
+                    s = n
+                    let done = try {
+                        match r {
+                            .Shared { tx, item } => txs[tx].s_lock(table, simpledb.file.BlockId.new("f", item.to_i32()))?
+                            .Exclusive { tx, item } => txs[tx].x_lock(table, simpledb.file.BlockId.new("f", item.to_i32()))?
+                            .Release(tx) => txs[tx].release(table)
+                        }
+                    }
+                    assert if granted { done is .Ok(_) } else { done is .Err(.LockAbort) }
+                    if !granted { refusals += 1 }
+                }
+                let _ = path.pop()?
+            }
+        }
+    }
+    assert space.states_len() == 121 && refusals > 500
+}

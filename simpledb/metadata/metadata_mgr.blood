@@ -17,6 +17,11 @@ pub fn MetadataMgr.new(isnew: bool, kind: simpledb.index.IndexKind, mut tx: simp
     MetadataMgr { tblmgr, viewmgr, statmgr, idxmgr }
 }
 
+/// Whether the catalog tables have been created.
+pub fn MetadataMgr.exists(mut tx: simpledb.tx.Transaction) -> bool needs { simpledb.System } fails { simpledb.DbError } {
+    TableMgr.new(false, mut tx)?.get_layout("tblcat", mut tx)?.slot_size() > 0
+}
+
 pub fn MetadataMgr.share(m: MetadataMgr) -> MetadataMgr {
     MetadataMgr { tblmgr: m.tblmgr.clone(), viewmgr: m.viewmgr.clone(), statmgr: m.statmgr.share(), idxmgr: m.idxmgr.clone() }
 }

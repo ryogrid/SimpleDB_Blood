@@ -60,11 +60,13 @@ priv fn insert_entry(d: BTreeDir, mut tx: simpledb.tx.Transaction, e: DirEntry) 
     .Some(DirEntry.new(move splitval, newblk.number()))
 }
 
-/// The child whose range contains the key. As in Java, this may look at the slot after the last
-/// record. A block always has room for it.
+/// The child whose range contains the key.
+///
+/// Java also compares the key with the slot after the last record. When a root has split, that slot still
+/// holds an old entry, and a search for exactly that key goes to a wrong block.
 priv fn find_child_block(d: BTreeDir, mut tx: simpledb.tx.Transaction, searchkey: simpledb.query.Constant) -> simpledb.file.BlockId needs { simpledb.System } fails { simpledb.DbError } {
     let slot = d.contents.find_slot_before(mut tx, searchkey)?
-    if d.contents.get_data_val(mut tx, slot + 1)? == searchkey { slot += 1 }
+    if slot + 1 < d.contents.get_num_recs(mut tx)? && d.contents.get_data_val(mut tx, slot + 1)? == searchkey { slot += 1 }
     let blknum = d.contents.get_child_num(mut tx, slot)?
     simpledb.file.BlockId.new(d.filename, blknum)
 }
