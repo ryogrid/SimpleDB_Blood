@@ -1,0 +1,334 @@
+{
+  "pages": [
+    {
+      "id": "1",
+      "file": "1-Overview.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "2",
+      "file": "2-Build-Run-Verify.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "3",
+      "file": "3-Architecture-And-Porting.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "4",
+      "file": "4-Storage-Layer.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "5",
+      "file": "5-Transactions.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "6",
+      "file": "6-Records-And-Catalog.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "7",
+      "file": "7-SQL-Parsing.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8",
+      "file": "8-Query-Processing-And-Planning.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9",
+      "file": "9-Indexes.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10",
+      "file": "10-Materialization-And-Advanced-Operators.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11",
+      "file": "11-Client-Interface-And-Server.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "12",
+      "file": "12-Glossary.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "2.1",
+      "file": "2-Build-Run-Verify/2.1-Build-And-Run.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "2.2",
+      "file": "2-Build-Run-Verify/2.2-Verification-Tools-And-CI.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "3.1",
+      "file": "3-Architecture-And-Porting/3.1-Engine-Startup-And-Options.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "3.2",
+      "file": "3-Architecture-And-Porting/3.2-Ownership-And-Enum-Dispatch.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "3.3",
+      "file": "3-Architecture-And-Porting/3.3-Error-Handling-And-Services.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "3.4",
+      "file": "3-Architecture-And-Porting/3.4-Concurrency-Model.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "3.5",
+      "file": "3-Architecture-And-Porting/3.5-Java-Compatibility.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "3.6",
+      "file": "3-Architecture-And-Porting/3.6-Refinement-Types-And-Contracts.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "4.1",
+      "file": "4-Storage-Layer/4.1-File-Manager-And-Page.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "4.2",
+      "file": "4-Storage-Layer/4.2-Log-Manager.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "4.3",
+      "file": "4-Storage-Layer/4.3-Buffer-Pool.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "5.1",
+      "file": "5-Transactions/5.1-Transaction-Lifecycle.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "5.2",
+      "file": "5-Transactions/5.2-Locking-And-Concurrency-Control.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "5.3",
+      "file": "5-Transactions/5.3-Log-Records-And-Recovery.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "6.1",
+      "file": "6-Records-And-Catalog/6.1-Schema-And-Layout.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "6.2",
+      "file": "6-Records-And-Catalog/6.2-Record-Page-And-Table-Scan.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "6.3",
+      "file": "6-Records-And-Catalog/6.3-Metadata-And-Statistics.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "7.1",
+      "file": "7-SQL-Parsing/7.1-Tokenizer-And-Lexer.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "7.2",
+      "file": "7-SQL-Parsing/7.2-Parser-And-Statement-Data.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.1",
+      "file": "8-Query-Processing-And-Planning/8.1-Scans-And-Relational-Operators.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.2",
+      "file": "8-Query-Processing-And-Planning/8.2-Constants-Expressions-Predicates.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.3",
+      "file": "8-Query-Processing-And-Planning/8.3-Plans-And-Cost-Estimation.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.4",
+      "file": "8-Query-Processing-And-Planning/8.4-Planner-And-Basic-Query-Planners.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.5",
+      "file": "8-Query-Processing-And-Planning/8.5-Heuristic-Query-Planner.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "8.6",
+      "file": "8-Query-Processing-And-Planning/8.6-Update-Planners.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9.1",
+      "file": "9-Indexes/9.1-Index-Abstraction-And-Catalog.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9.2",
+      "file": "9-Indexes/9.2-Static-Hash-Index.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9.3",
+      "file": "9-Indexes/9.3-B-Tree-Index.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9.4",
+      "file": "9-Indexes/9.4-Index-Select-And-Join.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10.1",
+      "file": "10-Materialization-And-Advanced-Operators/10.1-Temp-Tables-And-Materialization.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10.2",
+      "file": "10-Materialization-And-Advanced-Operators/10.2-Merge-Sort.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10.3",
+      "file": "10-Materialization-And-Advanced-Operators/10.3-Grouping-And-Aggregation.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10.4",
+      "file": "10-Materialization-And-Advanced-Operators/10.4-Merge-Join.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "10.5",
+      "file": "10-Materialization-And-Advanced-Operators/10.5-Multibuffer-Product.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.1",
+      "file": "11-Client-Interface-And-Server/11.1-JDBC-Style-API.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.2",
+      "file": "11-Client-Interface-And-Server/11.2-Embedded-Driver.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.3",
+      "file": "11-Client-Interface-And-Server/11.3-Network-Protocol.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.4",
+      "file": "11-Client-Interface-And-Server/11.4-Network-Client-And-Remote-Implementation.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.5",
+      "file": "11-Client-Interface-And-Server/11.5-Database-Server.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.6",
+      "file": "11-Client-Interface-And-Server/11.6-SQL-Interpreter-And-Clients.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "11.7",
+      "file": "11-Client-Interface-And-Server/11.7-Ported-Sample-Programs.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9.3.1",
+      "file": "9-Indexes/9.3-B-Tree-Index/9.3.1-B-Tree-Page.md",
+      "status": "done",
+      "attempts": 1
+    },
+    {
+      "id": "9.3.2",
+      "file": "9-Indexes/9.3-B-Tree-Index/9.3.2-B-Tree-Directory-And-Leaf.md",
+      "status": "done",
+      "attempts": 1
+    }
+  ]
+}

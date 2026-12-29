@@ -1,0 +1,1145 @@
+{
+  "pages": [
+    {
+      "id": "1",
+      "title": "概要",
+      "file": "1-Overview.md",
+      "parent": null,
+      "kind": "index",
+      "sources": [
+        "README.md",
+        "docs/DESIGN.md",
+        "package.blood",
+        "simpledb/server/simple_db.blood",
+        "simpledb/server/start_server.blood",
+        "simpledb/plan/planner.blood",
+        "simpledb/tx/transaction.blood",
+        "simpleclient/simple_ij.blood"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "2",
+      "title": "ビルド・実行・検証",
+      "file": "2-Build-Run-Verify.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "README.md",
+        "package.blood",
+        "tools/build.sh",
+        ".github/workflows/ci.yml"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "2.1",
+      "title": "ビルドと実行の手順",
+      "file": "2-Build-Run-Verify/2.1-Build-And-Run.md",
+      "parent": "2",
+      "kind": "leaf",
+      "sources": [
+        "README.md",
+        "package.blood",
+        "package.lock",
+        ".gitignore",
+        "tools/build.sh",
+        "simpleclient/simple_ij.blood",
+        "simpledb/server/start_server.blood"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "2.2",
+      "title": "検証ツールと CI",
+      "file": "2-Build-Run-Verify/2.2-Verification-Tools-And-CI.md",
+      "parent": "2",
+      "kind": "leaf",
+      "sources": [
+        "tools/compare_java.sh",
+        "tools/blood/operators_main.blood",
+        "tools/java/Operators.java",
+        "tools/statements.sql",
+        "tools/corner_cases.sql",
+        "tools/server_test.sh",
+        ".github/workflows/ci.yml",
+        "README.md",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "3",
+      "title": "アーキテクチャと移植設計",
+      "file": "3-Architecture-And-Porting.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "docs/DESIGN.md",
+        "simpledb/server/simple_db.blood",
+        "simpledb/system.blood",
+        "simpledb/error.blood",
+        "simpledb/condition.blood",
+        "simpledb/java_compat.blood"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "3.1",
+      "title": "エンジンの起動と構成オプション",
+      "file": "3-Architecture-And-Porting/3.1-Engine-Startup-And-Options.md",
+      "parent": "3",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/server/simple_db.blood",
+        "docs/DESIGN.md",
+        "simpledb/file/file_mgr.blood",
+        "simpledb/log/log_mgr.blood",
+        "simpledb/buffer/buffer_mgr.blood",
+        "simpledb/tx/tx_statics.blood",
+        "simpledb/tx/transaction.blood",
+        "simpledb/metadata/metadata_mgr.blood",
+        "simpledb/plan/planner.blood",
+        "simpledb/plan/query_planner.blood",
+        "simpledb/plan/update_planner.blood",
+        "simpledb/index/index.blood"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "3.2",
+      "title": "所有権モデルと enum による多態",
+      "file": "3-Architecture-And-Porting/3.2-Ownership-And-Enum-Dispatch.md",
+      "parent": "3",
+      "kind": "leaf",
+      "sources": [
+        "docs/DESIGN.md",
+        "simpledb/file/file_mgr.blood",
+        "simpledb/log/log_mgr.blood",
+        "simpledb/buffer/buffer_mgr.blood",
+        "simpledb/tx/concurrency/lock_table.blood",
+        "simpledb/tx/tx_statics.blood",
+        "simpledb/tx/transaction.blood",
+        "simpledb/metadata/stat_mgr.blood",
+        "simpledb/query/scan.blood",
+        "simpledb/query/update_scan.blood",
+        "simpledb/plan/plan.blood",
+        "simpledb/index/index.blood",
+        "simpledb/materialize/aggregation_fn.blood",
+        "simpledb/tx/recovery/log_record.blood",
+        "simpledb/jdbc/connection.blood"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "3.3",
+      "title": "エラー処理とサービス宣言",
+      "file": "3-Architecture-And-Porting/3.3-Error-Handling-And-Services.md",
+      "parent": "3",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/error.blood",
+        "simpledb/system.blood",
+        "docs/DESIGN.md",
+        "simpledb/jdbc/driver.blood",
+        "simpledb/jdbc/connection.blood",
+        "simpledb/jdbc/embedded/embedded_connection.blood",
+        "simpledb/jdbc/network/network_connection.blood",
+        "simpledb/jdbc/network/remote_connection_impl.blood",
+        "simpledb/file/page.blood",
+        "simpledb/file/file_mgr.blood",
+        "simpledb/query/constant.blood",
+        "simpledb/tx/transaction.blood",
+        "simpledb/server/start_server.blood",
+        "simpleclient/simple_ij.blood"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "3.4",
+      "title": "並行性モデルと条件待ち",
+      "file": "3-Architecture-And-Porting/3.4-Concurrency-Model.md",
+      "parent": "3",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/condition.blood",
+        "docs/DESIGN.md",
+        "simpledb/buffer/buffer_mgr.blood",
+        "simpledb/tx/concurrency/lock_table.blood",
+        "simpledb/log/log_mgr.blood",
+        "simpledb/file/file_mgr.blood",
+        "simpledb/metadata/stat_mgr.blood",
+        "simpledb/tx/tx_statics.blood",
+        "simpledb/server/start_server.blood"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "3.5",
+      "title": "Java 互換性と挙動の差異",
+      "file": "3-Architecture-And-Porting/3.5-Java-Compatibility.md",
+      "parent": "3",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/java_compat.blood",
+        "docs/DESIGN.md",
+        "simpledb/query/constant.blood",
+        "simpledb/index/hash/hash_index.blood",
+        "simpledb/index/btree/btree_index.blood",
+        "simpledb/index/btree/btree_dir.blood",
+        "simpledb/index/btree/btree_leaf.blood",
+        "simpledb/metadata/index_mgr.blood",
+        "simpledb/metadata/table_mgr.blood",
+        "simpledb/log/log_mgr.blood",
+        "simpledb/server/simple_db.blood",
+        "simpledb/materialize/materialize_plan.blood",
+        "simpledb/materialize/sort_scan.blood",
+        "simpledb/materialize/merge_join_scan.blood",
+        "simpledb/materialize/temp_table.blood",
+        "simpledb/opt/heuristic_query_planner.blood"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "3.6",
+      "title": "篩型と契約による検査",
+      "file": "3-Architecture-And-Porting/3.6-Refinement-Types-And-Contracts.md",
+      "parent": "3",
+      "kind": "leaf",
+      "sources": [
+        "docs/DESIGN.md",
+        "simpledb/file/file_mgr.blood",
+        "simpledb/file/page.blood",
+        "simpledb/buffer/buffer.blood",
+        "simpledb/buffer/buffer_mgr.blood",
+        "simpledb/tx/concurrency/lock_table.blood",
+        "simpledb/tx/recovery/log_record.blood",
+        "simpledb/tx/recovery/recovery_mgr.blood",
+        "simpledb/record/record_page.blood",
+        "simpledb/multibuffer/buffer_needs.blood",
+        "simpledb/multibuffer/multibuffer_product_scan.blood",
+        "simpledb/parse/stream_tokenizer.blood",
+        "simpledb/jdbc/network/protocol.blood"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "4",
+      "title": "ストレージ層",
+      "file": "4-Storage-Layer.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "simpledb/file/file_mgr.blood",
+        "simpledb/file/page.blood",
+        "simpledb/log/log_mgr.blood",
+        "simpledb/buffer/buffer_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "4.1",
+      "title": "ファイル管理とページ形式",
+      "file": "4-Storage-Layer/4.1-File-Manager-And-Page.md",
+      "parent": "4",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/file/block_id.blood",
+        "simpledb/file/page.blood",
+        "simpledb/file/file_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "4.2",
+      "title": "ログ管理",
+      "file": "4-Storage-Layer/4.2-Log-Manager.md",
+      "parent": "4",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/log/log_mgr.blood",
+        "simpledb/log/log_iterator.blood",
+        "simpledb/file/page.blood",
+        "simpledb/file/file_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "4.3",
+      "title": "バッファプール",
+      "file": "4-Storage-Layer/4.3-Buffer-Pool.md",
+      "parent": "4",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/buffer/buffer.blood",
+        "simpledb/buffer/buffer_mgr.blood",
+        "simpledb/tx/buffer_list.blood",
+        "simpledb/condition.blood",
+        "simpledb/log/log_mgr.blood",
+        "simpledb/file/file_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "5",
+      "title": "トランザクション",
+      "file": "5-Transactions.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "simpledb/tx/transaction.blood",
+        "simpledb/tx/tx_statics.blood",
+        "simpledb/tx/concurrency/concurrency_mgr.blood",
+        "simpledb/tx/recovery/recovery_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "5.1",
+      "title": "トランザクションの操作と寿命",
+      "file": "5-Transactions/5.1-Transaction-Lifecycle.md",
+      "parent": "5",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/tx/transaction.blood",
+        "simpledb/tx/buffer_list.blood",
+        "simpledb/tx/tx_statics.blood",
+        "simpledb/tx/concurrency/concurrency_mgr.blood",
+        "simpledb/tx/recovery/recovery_mgr.blood",
+        "simpledb/buffer/buffer_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "5.2",
+      "title": "ロックと並行性制御",
+      "file": "5-Transactions/5.2-Locking-And-Concurrency-Control.md",
+      "parent": "5",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/tx/concurrency/lock_table.blood",
+        "simpledb/tx/concurrency/concurrency_mgr.blood",
+        "simpledb/condition.blood",
+        "simpledb/tx/transaction.blood",
+        "simpledb/tx/tx_statics.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "5.3",
+      "title": "ログレコードとリカバリ",
+      "file": "5-Transactions/5.3-Log-Records-And-Recovery.md",
+      "parent": "5",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/tx/recovery/recovery_mgr.blood",
+        "simpledb/tx/recovery/log_record.blood",
+        "simpledb/tx/recovery/checkpoint_record.blood",
+        "simpledb/tx/recovery/start_record.blood",
+        "simpledb/tx/recovery/commit_record.blood",
+        "simpledb/tx/recovery/rollback_record.blood",
+        "simpledb/tx/recovery/set_int_record.blood",
+        "simpledb/tx/recovery/set_string_record.blood",
+        "simpledb/tx/transaction.blood",
+        "simpledb/log/log_mgr.blood",
+        "simpledb/log/log_iterator.blood",
+        "simpledb/server/simple_db.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "6",
+      "title": "レコードとカタログ",
+      "file": "6-Records-And-Catalog.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "simpledb/record/layout.blood",
+        "simpledb/record/table_scan.blood",
+        "simpledb/metadata/metadata_mgr.blood",
+        "simpledb/metadata/table_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "6.1",
+      "title": "スキーマとレイアウト",
+      "file": "6-Records-And-Catalog/6.1-Schema-And-Layout.md",
+      "parent": "6",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/record/schema.blood",
+        "simpledb/record/layout.blood",
+        "simpledb/file/page.blood",
+        "simpledb/metadata/table_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "6.2",
+      "title": "レコードページと TableScan",
+      "file": "6-Records-And-Catalog/6.2-Record-Page-And-Table-Scan.md",
+      "parent": "6",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/record/record_page.blood",
+        "simpledb/record/table_scan.blood",
+        "simpledb/record/rid.blood",
+        "simpledb/record/layout.blood",
+        "simpledb/tx/transaction.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "6.3",
+      "title": "メタデータ管理と統計情報",
+      "file": "6-Records-And-Catalog/6.3-Metadata-And-Statistics.md",
+      "parent": "6",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/metadata/metadata_mgr.blood",
+        "simpledb/metadata/table_mgr.blood",
+        "simpledb/metadata/view_mgr.blood",
+        "simpledb/metadata/stat_mgr.blood",
+        "simpledb/metadata/stat_info.blood",
+        "simpledb/metadata/index_mgr.blood",
+        "simpledb/metadata/index_info.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "7",
+      "title": "SQL 構文解析",
+      "file": "7-SQL-Parsing.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "simpledb/parse/stream_tokenizer.blood",
+        "simpledb/parse/lexer.blood",
+        "simpledb/parse/parser.blood",
+        "simpledb/parse/update_cmd.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "7.1",
+      "title": "トークナイザと字句解析器",
+      "file": "7-SQL-Parsing/7.1-Tokenizer-And-Lexer.md",
+      "parent": "7",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/parse/stream_tokenizer.blood",
+        "simpledb/parse/lexer.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "7.2",
+      "title": "構文解析器と文データ",
+      "file": "7-SQL-Parsing/7.2-Parser-And-Statement-Data.md",
+      "parent": "7",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/parse/parser.blood",
+        "simpledb/parse/pred_parser.blood",
+        "simpledb/parse/query_data.blood",
+        "simpledb/parse/insert_data.blood",
+        "simpledb/parse/delete_data.blood",
+        "simpledb/parse/modify_data.blood",
+        "simpledb/parse/create_table_data.blood",
+        "simpledb/parse/create_view_data.blood",
+        "simpledb/parse/create_index_data.blood",
+        "simpledb/parse/update_cmd.blood",
+        "simpledb/parse/lexer.blood",
+        "simpledb/query/predicate.blood",
+        "simpledb/query/term.blood",
+        "simpledb/query/expression.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "8",
+      "title": "クエリ処理とプランニング",
+      "file": "8-Query-Processing-And-Planning.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "simpledb/plan/planner.blood",
+        "simpledb/plan/plan.blood",
+        "simpledb/plan/query_planner.blood",
+        "simpledb/plan/update_planner.blood",
+        "simpledb/query/scan.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "8.1",
+      "title": "スキャンと関係代数演算子",
+      "file": "8-Query-Processing-And-Planning/8.1-Scans-And-Relational-Operators.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/query/scan.blood",
+        "simpledb/query/update_scan.blood",
+        "simpledb/query/select_scan.blood",
+        "simpledb/query/project_scan.blood",
+        "simpledb/query/product_scan.blood",
+        "simpledb/record/table_scan.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "8.2",
+      "title": "定数・式・述語",
+      "file": "8-Query-Processing-And-Planning/8.2-Constants-Expressions-Predicates.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/query/constant.blood",
+        "simpledb/query/expression.blood",
+        "simpledb/query/term.blood",
+        "simpledb/query/predicate.blood",
+        "simpledb/query/select_scan.blood",
+        "simpledb/java_compat.blood"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "8.3",
+      "title": "プランとコスト見積もり",
+      "file": "8-Query-Processing-And-Planning/8.3-Plans-And-Cost-Estimation.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/plan/plan.blood",
+        "simpledb/plan/table_plan.blood",
+        "simpledb/plan/select_plan.blood",
+        "simpledb/plan/project_plan.blood",
+        "simpledb/plan/product_plan.blood",
+        "simpledb/plan/optimized_product_plan.blood",
+        "simpledb/metadata/stat_info.blood",
+        "simpledb/query/predicate.blood",
+        "simpledb/query/term.blood",
+        "simpledb/java_compat.blood"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "8.4",
+      "title": "Planner と基本クエリプランナー",
+      "file": "8-Query-Processing-And-Planning/8.4-Planner-And-Basic-Query-Planners.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/plan/planner.blood",
+        "simpledb/plan/query_planner.blood",
+        "simpledb/plan/basic_query_planner.blood",
+        "simpledb/plan/better_query_planner.blood",
+        "simpledb/plan/optimized_product_plan.blood",
+        "simpledb/parse/query_data.blood",
+        "simpledb/metadata/view_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "8.5",
+      "title": "ヒューリスティッククエリプランナー",
+      "file": "8-Query-Processing-And-Planning/8.5-Heuristic-Query-Planner.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/opt/heuristic_query_planner.blood",
+        "simpledb/opt/table_planner.blood",
+        "simpledb/query/predicate.blood",
+        "simpledb/index/planner/index_select_plan.blood",
+        "simpledb/index/planner/index_join_plan.blood",
+        "simpledb/multibuffer/multibuffer_product_plan.blood",
+        "simpledb/metadata/index_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "8.6",
+      "title": "更新プランナーとインデックス保守",
+      "file": "8-Query-Processing-And-Planning/8.6-Update-Planners.md",
+      "parent": "8",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/plan/update_planner.blood",
+        "simpledb/plan/basic_update_planner.blood",
+        "simpledb/index/planner/index_update_planner.blood",
+        "simpledb/plan/planner.blood",
+        "simpledb/parse/update_cmd.blood",
+        "simpledb/index/index.blood",
+        "simpledb/metadata/index_info.blood",
+        "simpledb/query/update_scan.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "9",
+      "title": "インデックス",
+      "file": "9-Indexes.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "simpledb/index/index.blood",
+        "simpledb/metadata/index_info.blood",
+        "simpledb/index/hash/hash_index.blood",
+        "simpledb/index/btree/btree_index.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "9.1",
+      "title": "インデックス抽象とカタログ情報",
+      "file": "9-Indexes/9.1-Index-Abstraction-And-Catalog.md",
+      "parent": "9",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/index/index.blood",
+        "simpledb/metadata/index_mgr.blood",
+        "simpledb/metadata/index_info.blood",
+        "simpledb/metadata/metadata_mgr.blood",
+        "simpledb/java_compat.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "9.2",
+      "title": "静的ハッシュインデックス",
+      "file": "9-Indexes/9.2-Static-Hash-Index.md",
+      "parent": "9",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/index/hash/hash_index.blood",
+        "simpledb/index/index.blood",
+        "simpledb/query/constant.blood",
+        "simpledb/java_compat.blood",
+        "simpledb/record/table_scan.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "9.3",
+      "title": "B-tree インデックス",
+      "file": "9-Indexes/9.3-B-Tree-Index.md",
+      "parent": "9",
+      "kind": "section",
+      "sources": [
+        "simpledb/index/btree/btree_index.blood",
+        "simpledb/index/btree/bt_page.blood",
+        "simpledb/index/btree/btree_dir.blood",
+        "simpledb/index/btree/btree_leaf.blood",
+        "simpledb/index/btree/dir_entry.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "9.3.1",
+      "title": "B-tree ページ構造",
+      "file": "9-Indexes/9.3-B-Tree-Index/9.3.1-B-Tree-Page.md",
+      "parent": "9.3",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/index/btree/bt_page.blood",
+        "simpledb/record/layout.blood",
+        "simpledb/tx/transaction.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "9.3.2",
+      "title": "B-tree の探索・挿入・分割・削除",
+      "file": "9-Indexes/9.3-B-Tree-Index/9.3.2-B-Tree-Directory-And-Leaf.md",
+      "parent": "9.3",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/index/btree/btree_dir.blood",
+        "simpledb/index/btree/btree_leaf.blood",
+        "simpledb/index/btree/dir_entry.blood",
+        "simpledb/index/btree/btree_index.blood",
+        "simpledb/index/btree/bt_page.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "9.4",
+      "title": "インデックス選択とインデックス結合",
+      "file": "9-Indexes/9.4-Index-Select-And-Join.md",
+      "parent": "9",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/index/planner/index_select_plan.blood",
+        "simpledb/index/planner/index_join_plan.blood",
+        "simpledb/index/query/index_select_scan.blood",
+        "simpledb/index/query/index_join_scan.blood",
+        "simpledb/metadata/index_info.blood",
+        "simpledb/opt/table_planner.blood"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "10",
+      "title": "実体化と高度な演算子",
+      "file": "10-Materialization-And-Advanced-Operators.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "simpledb/materialize/materialize_plan.blood",
+        "simpledb/materialize/sort_plan.blood",
+        "simpledb/materialize/group_by_plan.blood",
+        "simpledb/materialize/merge_join_plan.blood",
+        "simpledb/multibuffer/multibuffer_product_plan.blood",
+        "simpledb/plan/plan.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "10.1",
+      "title": "一時表と実体化",
+      "file": "10-Materialization-And-Advanced-Operators/10.1-Temp-Tables-And-Materialization.md",
+      "parent": "10",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/materialize/temp_table.blood",
+        "simpledb/materialize/materialize_plan.blood",
+        "simpledb/tx/tx_statics.blood",
+        "simpledb/file/file_mgr.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "10.2",
+      "title": "外部マージソート",
+      "file": "10-Materialization-And-Advanced-Operators/10.2-Merge-Sort.md",
+      "parent": "10",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/materialize/sort_plan.blood",
+        "simpledb/materialize/sort_scan.blood",
+        "simpledb/materialize/record_comparator.blood",
+        "simpledb/materialize/temp_table.blood",
+        "simpledb/materialize/materialize_plan.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "10.3",
+      "title": "グループ化と集約関数",
+      "file": "10-Materialization-And-Advanced-Operators/10.3-Grouping-And-Aggregation.md",
+      "parent": "10",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/materialize/group_by_plan.blood",
+        "simpledb/materialize/group_by_scan.blood",
+        "simpledb/materialize/group_value.blood",
+        "simpledb/materialize/aggregation_fn.blood",
+        "simpledb/materialize/count_fn.blood",
+        "simpledb/materialize/max_fn.blood",
+        "simpledb/materialize/sort_plan.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "10.4",
+      "title": "マージ結合",
+      "file": "10-Materialization-And-Advanced-Operators/10.4-Merge-Join.md",
+      "parent": "10",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/materialize/merge_join_plan.blood",
+        "simpledb/materialize/merge_join_scan.blood",
+        "simpledb/materialize/sort_scan.blood",
+        "simpledb/materialize/sort_plan.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "10.5",
+      "title": "マルチバッファ直積",
+      "file": "10-Materialization-And-Advanced-Operators/10.5-Multibuffer-Product.md",
+      "parent": "10",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/multibuffer/buffer_needs.blood",
+        "simpledb/multibuffer/chunk_scan.blood",
+        "simpledb/multibuffer/multibuffer_product_plan.blood",
+        "simpledb/multibuffer/multibuffer_product_scan.blood",
+        "simpledb/query/product_scan.blood",
+        "simpledb/materialize/temp_table.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "11",
+      "title": "クライアントインタフェースとサーバー",
+      "file": "11-Client-Interface-And-Server.md",
+      "parent": null,
+      "kind": "section",
+      "sources": [
+        "simpledb/jdbc/driver.blood",
+        "simpledb/jdbc/connection.blood",
+        "simpledb/jdbc/network/protocol.blood",
+        "simpledb/server/start_server.blood",
+        "simpleclient/simple_ij.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "11.1",
+      "title": "JDBC 風 API",
+      "file": "11-Client-Interface-And-Server/11.1-JDBC-Style-API.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/jdbc/driver.blood",
+        "simpledb/jdbc/connection.blood",
+        "simpledb/jdbc/statement.blood",
+        "simpledb/jdbc/result_set.blood",
+        "simpledb/jdbc/result_set_meta_data.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart",
+        "sequence"
+      ]
+    },
+    {
+      "id": "11.2",
+      "title": "組み込みドライバ",
+      "file": "11-Client-Interface-And-Server/11.2-Embedded-Driver.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/jdbc/embedded/embedded_driver.blood",
+        "simpledb/jdbc/embedded/embedded_connection.blood",
+        "simpledb/jdbc/embedded/embedded_statement.blood",
+        "simpledb/jdbc/embedded/embedded_result_set.blood",
+        "simpledb/jdbc/embedded/embedded_meta_data.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "11.3",
+      "title": "ネットワークプロトコル",
+      "file": "11-Client-Interface-And-Server/11.3-Network-Protocol.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/jdbc/network/protocol.blood",
+        "simpledb/jdbc/network/remote_connection_impl.blood",
+        "simpledb/jdbc/network/network_connection.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "11.4",
+      "title": "ネットワークドライバとリモート実装",
+      "file": "11-Client-Interface-And-Server/11.4-Network-Client-And-Remote-Implementation.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/jdbc/network/network_driver.blood",
+        "simpledb/jdbc/network/network_connection.blood",
+        "simpledb/jdbc/network/network_statement.blood",
+        "simpledb/jdbc/network/network_result_set.blood",
+        "simpledb/jdbc/network/network_meta_data.blood",
+        "simpledb/jdbc/network/remote_driver_impl.blood",
+        "simpledb/jdbc/network/remote_connection_impl.blood",
+        "simpledb/jdbc/network/remote_statement_impl.blood",
+        "simpledb/jdbc/network/remote_result_set_impl.blood",
+        "simpledb/jdbc/network/remote_meta_data_impl.blood",
+        "simpledb/jdbc/network/protocol.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "11.5",
+      "title": "データベースサーバー",
+      "file": "11-Client-Interface-And-Server/11.5-Database-Server.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/server/start_server.blood",
+        "simpledb/jdbc/network/remote_driver_impl.blood",
+        "simpledb/jdbc/network/remote_connection_impl.blood",
+        "simpledb/server/simple_db.blood",
+        "README.md",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "11.6",
+      "title": "SQL インタプリタとクライアントプログラム",
+      "file": "11-Client-Interface-And-Server/11.6-SQL-Interpreter-And-Clients.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "simpleclient/embedded/change_major.blood",
+        "simpleclient/embedded/create_student_db.blood",
+        "simpleclient/embedded/find_majors.blood",
+        "simpleclient/embedded/student_major.blood",
+        "simpleclient/network/change_major.blood",
+        "simpleclient/network/create_student_db.blood",
+        "simpleclient/network/find_majors.blood",
+        "simpleclient/network/student_major.blood",
+        "simpleclient/simple_ij.blood",
+        "simpleclient/student_major_no_jdbc.blood",
+        "README.md"
+      ],
+      "diagrams": [
+        "sequence",
+        "flowchart"
+      ]
+    },
+    {
+      "id": "11.7",
+      "title": "Java 版から移植したサンプルプログラム",
+      "file": "11-Client-Interface-And-Server/11.7-Ported-Sample-Programs.md",
+      "parent": "11",
+      "kind": "leaf",
+      "sources": [
+        "simpledb/buffer/buffer_file_test_main.blood",
+        "simpledb/buffer/buffer_mgr_test_main.blood",
+        "simpledb/buffer/buffer_test_main.blood",
+        "simpledb/file/file_test_main.blood",
+        "simpledb/file/java_file_test_main.blood",
+        "simpledb/file/random_access_file_test_main.blood",
+        "simpledb/index/index_retrieval_test_main.blood",
+        "simpledb/index/index_update_test_main.blood",
+        "simpledb/index/query/index_join_test_main.blood",
+        "simpledb/index/query/index_select_test_main.blood",
+        "simpledb/log/log_test_main.blood",
+        "simpledb/metadata/catalog_test_main.blood",
+        "simpledb/metadata/metadata_mgr_test_main.blood",
+        "simpledb/metadata/table_mgr_test_main.blood",
+        "simpledb/parse/lexer_test_main.blood",
+        "simpledb/parse/parser_test_actions_main.blood",
+        "simpledb/parse/parser_test_main.blood",
+        "simpledb/parse/pred_parser_test_main.blood",
+        "simpledb/parse/tokenizer_test_main.blood",
+        "simpledb/plan/multi_table_plan_test_main.blood",
+        "simpledb/plan/planner_student_test_main.blood",
+        "simpledb/plan/planner_test1_main.blood",
+        "simpledb/plan/planner_test2_main.blood",
+        "simpledb/plan/single_table_plan_test_main.blood",
+        "simpledb/query/product_test_main.blood",
+        "simpledb/query/scan_test1_main.blood",
+        "simpledb/query/scan_test2_main.blood",
+        "simpledb/record/layout_test_main.blood",
+        "simpledb/record/record_test_main.blood",
+        "simpledb/record/table_scan_test_main.blood",
+        "simpledb/tx/concurrency_test_main.blood",
+        "simpledb/tx/recovery/print_log_file_main.blood",
+        "simpledb/tx/recovery/recovery_test_main.blood",
+        "simpledb/tx/tx_test_main.blood",
+        "docs/DESIGN.md"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    },
+    {
+      "id": "12",
+      "title": "用語集",
+      "file": "12-Glossary.md",
+      "parent": null,
+      "kind": "leaf",
+      "sources": [
+        "docs/DESIGN.md",
+        "README.md",
+        "simpledb/file/block_id.blood",
+        "simpledb/buffer/buffer.blood",
+        "simpledb/log/log_mgr.blood",
+        "simpledb/tx/transaction.blood",
+        "simpledb/tx/concurrency/lock_table.blood",
+        "simpledb/record/layout.blood",
+        "simpledb/record/rid.blood",
+        "simpledb/query/scan.blood",
+        "simpledb/plan/plan.blood",
+        "simpledb/index/index.blood",
+        "simpledb/materialize/temp_table.blood",
+        "simpledb/jdbc/network/protocol.blood"
+      ],
+      "diagrams": [
+        "flowchart"
+      ]
+    }
+  ]
+}
