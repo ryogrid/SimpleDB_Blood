@@ -3,7 +3,7 @@
 # compares their output and every file they leave behind, byte by byte.
 #
 # Usage: tools/compare_java.sh CLASSES
-# CLASSES is a directory with the compiled classes of SimpleDB_Orig_Java:
+# CLASSES is a directory with the compiled classes of original SimpleDB codes:
 #   javac -d CLASSES $(find simpledb/src simpleclient/src -name '*.java' ! -name module-info.java)
 # Build the port first, with tools/build.sh.
 set -u
