@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Source | [`ryogrid/SimpleDB_Orig_Java`](https://github.com/ryogrid/SimpleDB_Orig_Java) at `c91274f` (SimpleDB 3.4 by Edward Sciore) |
+| Source | [`here`](http://www.cs.bc.edu/~sciore/simpledb/)) (SimpleDB 3.4 by Edward Sciore) |
 | Target | Blood `0.0.26`, Linux x86-64 |
 | Status | Implemented. Reviewed by two agents before implementation (section 12), and updated afterwards where the code turned out different (section 13) |
 
