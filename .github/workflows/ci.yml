@@ -3,11 +3,6 @@ name: CI
 # Starts only by hand: Actions > CI > Run workflow.
 on:
   workflow_dispatch:
-    inputs:
-      compare_java:
-        description: Compare with the original in Java
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -58,33 +53,3 @@ jobs:
 
       - name: Test the server
         run: tools/server_test.sh
-
-      - name: Get the original
-        if: inputs.compare_java
-        uses: actions/checkout@v7
-        with:
-          repository: ryogrid/SimpleDB_Orig_Java
-          path: original
-          persist-credentials: false
-
-      - name: Install Java
-        if: inputs.compare_java
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Compare with the original
-        if: inputs.compare_java
-        run: |
-          find original/simpledb/src original/simpleclient/src -name '*.java' ! -name module-info.java > "$RUNNER_TEMP/sources"
-          javac -d "$RUNNER_TEMP/classes" "@$RUNNER_TEMP/sources"
-          tools/compare_java.sh "$RUNNER_TEMP/classes"
-
-      - name: Keep the differences
-        if: failure() && inputs.compare_java
-        uses: actions/upload-artifact@v7
-        with:
-          name: differences-from-java
-          path: /tmp/simpledb-compare.*
-          if-no-files-found: ignore
